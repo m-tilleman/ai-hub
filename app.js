@@ -25,7 +25,11 @@
 
   // When the page is served by the hub itself, default to that address.
   const servedByHub = location.protocol !== 'file:' && !location.hostname.endsWith('github.io');
-  const hubUrl = () => (store.get('hubUrl') || (servedByHub ? location.origin : '')).replace(/\/$/, '');
+  const hubUrl = () => {
+    const saved = store.get('hubUrl');
+    if (!saved) return servedByHub ? location.origin : '';
+    try { return new URL(saved).origin; } catch { return ''; } // an address saved with a path still works
+  };
   const token = () => store.get('hubToken');
 
   function el(tag, props = {}, ...children) {
@@ -96,6 +100,8 @@
     });
     let body = {};
     try { body = await res.json(); } catch { /* empty */ }
+    if (res.status === 404 && !body.error)
+      throw new Error(`Nothing found at ${hubUrl()}. Check the hub address in Settings: it should be just https://…ts.net with nothing after it.`);
     if (!res.ok) throw new Error(body.message || `Hub returned HTTP ${res.status}`);
     return body;
   }
@@ -128,15 +134,35 @@
   // ---------- settings ----------
 
   function openSettings() {
-    $('hubUrl').value = store.get('hubUrl') || (servedByHub ? location.origin : '');
+    $('hubUrl').value = hubUrl();
     $('hubToken').value = token();
     settingsDialog.showModal();
   }
 
   $('openSettings').addEventListener('click', openSettings);
-  $('settingsForm').addEventListener('submit', () => {
-    store.set('hubUrl', $('hubUrl').value.trim());
-    store.set('hubToken', $('hubToken').value.trim());
+  /** Keep only the https://host part of the hub address; anything after it (a path, a slash) is dropped. */
+  function cleanHubUrl(raw) {
+    try {
+      const u = new URL(raw.trim());
+      return u.protocol === 'https:' || u.hostname === 'localhost' || u.hostname === '127.0.0.1' ? u.origin : '';
+    } catch { return ''; }
+  }
+
+  $('settingsForm').addEventListener('submit', (e) => {
+    const url = cleanHubUrl($('hubUrl').value);
+    const tok = $('hubToken').value.trim();
+    if (!url || /^https?:/i.test(tok)) {
+      e.preventDefault(); // keep the box open
+      $('settingsError').textContent = !url
+        ? 'The hub address should look like https://your-mac.your-tailnet.ts.net (nothing after it).'
+        : 'The access token box has a web address in it. The token is a long code of letters and numbers.';
+      $('settingsError').hidden = false;
+      return;
+    }
+    $('settingsError').hidden = true;
+    $('hubUrl').value = url;
+    store.set('hubUrl', url);
+    store.set('hubToken', tok);
     checkConnection();
   });
   $('forget').addEventListener('click', () => {
