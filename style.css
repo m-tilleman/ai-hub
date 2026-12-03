@@ -460,3 +460,19 @@ button:not(.icon-btn) { min-height: 36px; }
 }
 @keyframes sheet { from { transform: translateY(40%); opacity: .4; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { dialog.wide { animation: none; } }
+
+/* Routine (phone signals) */
+ul.plain { list-style: none; margin: 0; padding: 0; }
+ul.plain li { padding: 6px 0; border-bottom: 0.5px solid var(--line); }
+ul.plain li:last-child { border-bottom: 0; }
+#routineDialog section[hidden] { display: none; }
+#routineDialog .tag { display: block; margin: 2px 0 0; white-space: normal; }
+.actions.spread { justify-content: space-between; width: 100%; margin-top: 10px; }
+details.setup { margin-top: 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); font-size: 15px; }
+details.setup summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+details.setup ol { padding-left: 20px; }
+details.setup li { margin: 6px 0; }
+details.setup code { font-size: 13px; padding: 1px 5px; border-radius: 5px; background: var(--line); overflow-wrap: anywhere; }
+.setup-list li { border-bottom: 0; }
+.swatch.k-routine { background: #3d7fa6; }
+.swatch.k-habit { background: #5aa0c8; }

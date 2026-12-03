@@ -586,6 +586,77 @@
     speak($('briefingText').textContent);
   });
 
+  // ---------- routine (phone signals) ----------
+  // What the iPhone's Shortcuts automations have sent, and the habits counted from it.
+
+  const routineDialog = $('routineDialog');
+  const signalWhen = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  const signalText = (s) => (s.value !== undefined ? `${s.type} ${s.value.toLocaleString()}${s.type === 'sleep' ? ' h' : ''}` : `${s.type}${s.label ? ' ' + s.label : ''}`);
+
+  async function loadRoutine() {
+    $('routineNote').textContent = 'Loading…';
+    $('setupUrl').textContent = `${hubUrl()}/signals`;
+    try {
+      const [r, s] = await Promise.all([call('/routine'), call('/signals?days=14')]);
+      $('routineNote').textContent = r.signals
+        ? `${r.signals} ${r.signals === 1 ? 'signal' : 'signals'} in the last ${r.weeks} weeks${r.since ? `, since ${new Date(r.since).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}.`
+        : 'Nothing yet. Set up your iPhone below; habits appear after about two weeks.';
+      $('routineSetup').open = !r.signals;
+      $('routineTodayBox').hidden = !r.today.length;
+      $('routineToday').replaceChildren(...r.today.map((l) => el('li', {}, l)));
+      $('routineHabits').replaceChildren(...(r.habits.length ? r.habits.map((h) => el('li', {},
+        el('span', { className: 'fact-text' }, `${h.what[0].toUpperCase()}${h.what.slice(1)} around ${clockText(h.minutes)}, ${dayWords(h.days)}`,
+          el('span', { className: 'tag' }, `${h.seen} of ${h.outOf} times${h.spread ? ` · usually within ${h.spread} min` : ''}`)),
+        el('span', { className: 'actions' }, el('button', { type: 'button', className: 'ghost small', onclick: async () => {
+          await call('/routine/forget', { method: 'POST', body: JSON.stringify({ id: h.id }) });
+          loadRoutine();
+        } }, 'Forget')),
+      )) : [el('li', { className: 'hint' }, r.signals ? 'Not enough repeats yet.' : 'None yet.')]));
+      $('routineTrendsBox').hidden = !r.trends.length;
+      $('routineTrends').replaceChildren(...r.trends.map((l) => el('li', {}, l)));
+      $('routineSignals').replaceChildren(...(s.signals.length ? s.signals.slice(0, 40).map((x) => el('li', {},
+        el('span', { className: 'fact-text' }, signalText(x), el('span', { className: 'tag' }, signalWhen(x.at))),
+        el('span', { className: 'actions' }, el('button', { type: 'button', className: 'ghost small danger', 'aria-label': 'Delete this signal', onclick: async () => {
+          await call(`/signals/${x.id}`, { method: 'DELETE' });
+          loadRoutine();
+        } }, 'Delete')),
+      )) : [el('li', { className: 'hint' }, 'No signals in the last 14 days.')]));
+    } catch (err) {
+      $('routineNote').textContent = unreachable(err);
+    }
+  }
+  const clockText = (m) => { const h = Math.floor((m % 1440) / 60); return `${h % 12 || 12}:${String(m % 60).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`; };
+  const dayWords = (days) => { const j = days.join(','); return j === 'mon,tue,wed,thu,fri' ? 'weekdays' : j === 'sun,sat' ? 'weekends' : days.length === 7 ? 'every day' : days.map((d) => d[0].toUpperCase() + d.slice(1)).join(', '); };
+
+  $('openRoutine').addEventListener('click', () => {
+    if (!hubUrl() || !token()) { openSettings(); return; }
+    routineDialog.showModal();
+    loadRoutine();
+  });
+  $('closeRoutine').addEventListener('click', () => routineDialog.close());
+  $('signalTest').addEventListener('click', async () => {
+    try {
+      const r = await call('/signals', { method: 'POST', body: JSON.stringify({ signal: 'test' }) });
+      $('routineNote').textContent = r.message;
+    } catch (err) {
+      $('routineNote').textContent = unreachable(err);
+    }
+  });
+  $('signalsClear').addEventListener('click', async () => {
+    if (!confirm('Delete every signal your phone has sent? The habits learned from them go too. This cannot be undone.')) return;
+    await call('/signals', { method: 'DELETE' }).catch((err) => { $('routineNote').textContent = unreachable(err); });
+    loadRoutine();
+  });
+  $('copyToken').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(`Bearer ${token()}`);
+      $('copyToken').textContent = 'Copied';
+      setTimeout(() => { $('copyToken').textContent = 'Copy “Bearer + token”'; }, 2000);
+    } catch {
+      $('copyToken').textContent = 'Couldn’t copy';
+    }
+  });
+
   // ---------- health (Stage 9) ----------
 
   function renderHealth(checks) {

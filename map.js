@@ -21,6 +21,7 @@
     person: '#c0642f', pet: '#c0642f', project: '#7d5ba6', place: '#3d8b8b', organization: '#7a6a4f',
     tool: '#4f7a3d', activity: '#a6466b', other: '#6b6b66',
     model: '#2f6f5e', router: '#5b7fa6', reason: '#8a8f98', job: '#b08d3c',
+    routine: '#3d7fa6', habit: '#5aa0c8',
   };
   const KIND_LABEL = { person: 'person', pet: 'pet', project: 'project', place: 'place', organization: 'organization', tool: 'tool', activity: 'activity', other: 'thing' };
 
@@ -104,7 +105,7 @@
       for (const n of inner) ring.set(n.id, 1);
       if (focus === 'me' && cut) {
         for (const t of inner) for (const f of neighbours(t.id)) if (f.kind === 'fact' && factOk(f, cut)) ring.set(f.id, 2);
-      } else if (!['me', 'character', 'core', 'trait', 'suggestion'].includes(byId.get(focus)?.kind)) {
+      } else if (!['me', 'character', 'core', 'trait', 'suggestion', 'routine', 'habit'].includes(byId.get(focus)?.kind)) {
         for (const f of inner) if (f.kind === 'fact') for (const x of neighbours(f.id)) if (!ring.has(x.id) && (ENTITY.has(x.kind) || (byId.get(focus)?.kind !== 'topic' && x.kind === 'topic')) && nodeOk(x, cut)) ring.set(x.id, 2);
       }
     }
@@ -136,7 +137,8 @@
       { selector: 'node.topic, node.router, node.model', style: { shape: 'round-rectangle', 'font-weight': 'bold' } },
       { selector: 'node.fact, node.trait, node.suggestion', style: { 'font-size': 11, 'text-max-width': 120, shape: 'round-rectangle' } },
       { selector: 'node.everything.fact', style: { 'min-zoomed-font-size': 9 } }, // fact labels appear as you zoom in
-      { selector: 'node.character, node.core', style: { shape: 'round-rectangle', 'font-weight': 'bold' } },
+      { selector: 'node.character, node.core, node.routine', style: { shape: 'round-rectangle', 'font-weight': 'bold' } },
+      { selector: 'node.habit', style: { shape: 'round-rectangle', 'font-size': 11, 'text-max-width': 130 } },
       { selector: 'node.core', style: { 'border-width': 2, 'border-color': fg } },
       { selector: 'node.suggestion', style: { 'border-width': 2, 'border-style': 'dashed', 'border-color': COLORS.suggestion, 'background-opacity': 0.25 } },
       { selector: 'node.private', style: { 'border-width': 2, 'border-color': '#a33b2b' } },
@@ -205,7 +207,7 @@
     cy = window.cytoscape({ container: $('cy'), elements: els, minZoom: 0.15, maxZoom: 3, style: styles(), layout: { name: 'preset' }, wheelSensitivity: 0.3 });
     cy.layout(layout).run();
     // Never shrink the words too small to read on a phone: zoom in on the centre instead.
-    if (readable && cy.zoom() < 0.85) { cy.zoom(0.85); cy.center(cy.$id(view === 'ai' ? 'me' : focus)); }
+    if (readable && (cy.zoom() < 0.85 || cy.zoom() > 1.4)) { cy.zoom(cy.zoom() < 0.85 ? 0.85 : 1.4); cy.center(cy.$id(view === 'ai' ? 'me' : focus)); }
     savePos();
     const born = Date.now();
     cy.on('dragfree', 'node', savePos);
@@ -255,7 +257,7 @@
     crumbs.replaceChildren(back, el('span', { className: 'crumb-path' }, ...path.flatMap((p, i) => (i ? [el('span', { className: 'sep' }, '›'), p] : [p]))), all);
   }
 
-  const KIND_NAMES = { me: 'you', topic: 'topic', fact: 'fact', character: 'how I talk', person: 'person', pet: 'pet', project: 'project', place: 'place', organization: 'organization', tool: 'tool', activity: 'activity', other: 'thing', trait: 'personality', suggestion: 'suggestion', core: 'fixed core' };
+  const KIND_NAMES = { routine: 'routine', habit: 'habit', me: 'you', topic: 'topic', fact: 'fact', character: 'how I talk', person: 'person', pet: 'pet', project: 'project', place: 'place', organization: 'organization', tool: 'tool', activity: 'activity', other: 'thing', trait: 'personality', suggestion: 'suggestion', core: 'fixed core' };
   function renderLegend(nodes) {
     const kinds = [...new Set(nodes.map((n) => n.kind))].filter((k) => KIND_NAMES[k] && k !== 'me');
     $('mapLegend').replaceChildren(...kinds.map((k) => el('span', {}, el('i', { className: `swatch k-${k}` }), KIND_NAMES[k])));
@@ -265,8 +267,8 @@
   function renderList(v) {
     const list = $('mapList');
     const groups = new Map();
-    const order = ['topic', 'fact', 'person', 'pet', 'project', 'place', 'organization', 'tool', 'activity', 'other', 'character', 'core', 'trait', 'suggestion'];
-    const TITLE = { topic: 'Topics', fact: 'Facts', person: 'People', pet: 'Pets', project: 'Projects', place: 'Places', organization: 'Organizations', tool: 'Tools', activity: 'Activities', other: 'Things', character: 'How I talk', core: 'Fixed core', trait: 'Personality', suggestion: 'Suggestions' };
+    const order = ['routine', 'habit', 'topic', 'fact', 'person', 'pet', 'project', 'place', 'organization', 'tool', 'activity', 'other', 'character', 'core', 'trait', 'suggestion'];
+    const TITLE = { topic: 'Topics', fact: 'Facts', person: 'People', pet: 'Pets', project: 'Projects', place: 'Places', organization: 'Organizations', tool: 'Tools', activity: 'Activities', other: 'Things', routine: 'My routine', habit: 'Habits', character: 'How I talk', core: 'Fixed core', trait: 'Personality', suggestion: 'Suggestions' };
     for (const n of v.nodes) {
       const r = v.ring.get(n.id);
       if (r === 0) continue;
@@ -441,6 +443,28 @@
     detail.hidden = false;
     const close = el('button', { type: 'button', className: 'ghost small', onclick: () => { detail.hidden = true; } }, 'Close');
     if (['character', 'core', 'trait', 'suggestion'].includes(n.kind)) return showCharacter(n, close);
+    if (n.kind === 'habit') {
+      const d = n.detail;
+      detail.append(
+        el('h3', {}, `${d.what[0].toUpperCase()}${d.what.slice(1)} around ${d.clock}`),
+        el('p', { className: 'tag' }, `${d.dayList} · seen ${d.seen} of ${d.outOf} times${d.spread ? ` · usually within ${d.spread} min` : ''}`),
+        el('p', {}, 'Counted from the signals your iPhone sends. It shows up in the morning briefing on these days.'),
+        el('div', { className: 'actions' },
+          el('button', { type: 'button', className: 'ghost small danger', onclick: () => act(() => call('/routine/forget', { method: 'POST', body: JSON.stringify({ id: d.id }) })) }, 'Forget this'),
+          close),
+      );
+      return;
+    }
+    if (n.kind === 'routine') {
+      const d = n.detail;
+      detail.append(
+        el('h3', {}, 'My routine'),
+        el('p', {}, `${d.habits} ${d.habits === 1 ? 'habit' : 'habits'} from ${d.signals} phone ${d.signals === 1 ? 'signal' : 'signals'}. Open Routine in the menu to see the signals or set up your iPhone.`),
+        d.trends.length ? el('ul', {}, ...d.trends.map((t) => el('li', {}, t))) : null,
+        el('div', { className: 'actions' }, close),
+      );
+      return;
+    }
     if (n.kind === 'fact') {
       const d = n.detail;
       const used = d.used ? `used in ${d.used} ${d.used === 1 ? 'answer' : 'answers'}, last ${d.lastUsed}` : 'not used in an answer yet';
