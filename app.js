@@ -140,6 +140,38 @@
   }
 
   $('openSettings').addEventListener('click', openSettings);
+
+  // ---------- menu ----------
+  // Briefing, Memory, Map, Health and Settings live behind the ☰ button.
+  const menu = $('menu');
+  const menuBtn = $('menuButton');
+  function setMenu(open) {
+    menu.hidden = !open;
+    menuBtn.setAttribute('aria-expanded', String(open));
+    if (open) menu.querySelector('button').focus({ preventScroll: true });
+  }
+  menuBtn.addEventListener('click', (e) => { e.stopPropagation(); setMenu(menu.hidden); });
+  menu.addEventListener('click', (e) => { if (e.target.closest('button')) setMenu(false); });
+  document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) setMenu(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { setMenu(false); menuBtn.focus(); } });
+  // A dot on the ☰ button when Health has something to say, so it isn't hidden away.
+  const syncDot = () => {
+    const b = $('healthBadge');
+    $('menuDot').hidden = b.hidden;
+    $('menuDot').classList.toggle('bad', b.classList.contains('bad'));
+  };
+  new MutationObserver(syncDot).observe($('healthBadge'), { attributes: true });
+
+  // iPhone: keep the page exactly the size of what's visible, so the message box sits right on
+  // top of the keyboard instead of being pushed off screen.
+  if (window.visualViewport) {
+    const fit = () => {
+      document.documentElement.style.setProperty('--app-h', `${window.visualViewport.height}px`);
+      window.scrollTo(0, 0);
+    };
+    window.visualViewport.addEventListener('resize', fit);
+    fit();
+  }
   /** Keep only the https://host part of the hub address; anything after it (a path, a slash) is dropped. */
   function cleanHubUrl(raw) {
     try {
@@ -174,8 +206,19 @@
 
   // ---------- chat ----------
 
+  // The box grows with what you type (up to a few lines), and shrinks back after sending.
+  const fitInput = () => {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+    $('chat').classList.toggle('has-text', !!input.value.trim());
+  };
+  input.addEventListener('input', fitInput);
+  $('chat').addEventListener('submit', () => setTimeout(fitInput, 0));
+
+  // On a phone, Return makes a new line (the Send button sends); on a keyboard, Enter sends.
+  const touch = window.matchMedia('(pointer: coarse)').matches;
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) {
       e.preventDefault();
       $('chat').requestSubmit();
     }
@@ -457,7 +500,7 @@
   function setMic(state) {
     micBtn.classList.toggle('listening', state === 'listening');
     micBtn.classList.toggle('working', state === 'working');
-    micBtn.textContent = state === 'listening' ? 'Stop' : state === 'working' ? 'Listening…' : 'Talk';
+    micBtn.setAttribute('aria-label', state === 'listening' ? 'Stop listening' : state === 'working' ? 'Working out what you said' : 'Talk');
     micBtn.disabled = state === 'working';
   }
 
