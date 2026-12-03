@@ -120,21 +120,57 @@
 
   <dialog id="mapDialog" class="map-dialog">
     <div class="map-bar">
-      <div class="tabs" role="tablist">
-        <button type="button" id="mapTabMemory" class="small" role="tab" aria-selected="true">What I know</button>
-        <button type="button" id="mapTabAi" class="ghost small" role="tab" aria-selected="false">AI connections</button>
+      <button type="button" id="closeMap" class="icon-btn" aria-label="Close map">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+      <div class="seg" role="tablist">
+        <button type="button" id="mapTabMemory" role="tab" aria-selected="true">What I know</button>
+        <button type="button" id="mapTabAi" role="tab" aria-selected="false">AI connections</button>
       </div>
-      <label class="inline" id="mapPrivateLabel"><input type="checkbox" id="mapPrivate"> Show private</label>
-      <button type="button" id="mapRefresh" class="ghost small" title="Ask the local model to link new facts now">Update links</button>
-      <button type="button" id="closeMap" class="ghost small">Close</button>
+      <button type="button" id="mapRefresh" class="icon-btn" aria-label="Link new facts now" title="Ask the local model to link new facts now">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></svg>
+      </button>
     </div>
+    <div id="mapTools" class="map-tools">
+      <div class="map-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+        <input id="mapSearch" type="search" placeholder="Search people, places, facts…" autocomplete="off" enterkeyhint="search" aria-label="Search the map">
+      </div>
+      <div class="seg compact" role="tablist" aria-label="Show as">
+        <button type="button" id="mapModeMap" role="tab" aria-selected="true">Map</button>
+        <button type="button" id="mapModeList" role="tab" aria-selected="false">List</button>
+      </div>
+      <ul id="mapResults" class="map-results" hidden></ul>
+    </div>
+    <div id="mapChips" class="chips" role="group" aria-label="Filters">
+      <button type="button" class="chip on" data-kind="all">All</button>
+      <button type="button" class="chip" data-kind="people">People</button>
+      <button type="button" class="chip" data-kind="projects">Projects</button>
+      <button type="button" class="chip" data-kind="places">Places</button>
+      <button type="button" class="chip" data-kind="things">Things</button>
+      <span class="chip-gap"></span>
+      <select id="mapSince" class="chip" aria-label="Learned">
+        <option value="any">Any time</option>
+        <option value="month">This month</option>
+        <option value="week">This week</option>
+      </select>
+      <label class="chip" id="mapPrivateLabel"><input type="checkbox" id="mapPrivate"> 🔒 Private</label>
+    </div>
+    <nav id="mapCrumbs" class="crumbs" aria-label="Where you are"></nav>
     <p id="mapNote" class="map-note"></p>
-    <div id="cy" class="map-canvas" aria-label="Memory map"></div>
+    <div class="map-stage">
+      <div id="cy" class="map-canvas" aria-label="Memory map"></div>
+      <div id="mapList" class="map-list" hidden></div>
+      <div id="mapLegend" class="map-legend" aria-hidden="true"></div>
+    </div>
     <aside id="mapDetail" class="map-detail" hidden></aside>
   </dialog>
 
   <script src="app.js"></script>
   <script src="vendor/cytoscape.min.js"></script>
+  <script src="vendor/layout-base.js"></script>
+  <script src="vendor/cose-base.js"></script>
+  <script src="vendor/cytoscape-fcose.js"></script>
   <script src="map.js"></script>
 </body>
 </html>

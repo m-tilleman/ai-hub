@@ -5,4 +5,4 @@ code for the hub, no data, no keys and no addresses. When you open it, it asks f
 address and access token and keeps them in that browser only. The hub itself is reachable only
 over Tailscale, so the page works only on devices signed in to that tailnet.
 
-Map drawing uses Cytoscape.js (MIT licence, see vendor/cytoscape.min.js).
+Map drawing uses Cytoscape.js and the fCoSE layout (cytoscape-fcose, cose-base, layout-base), all MIT licensed; see the files in vendor/.
