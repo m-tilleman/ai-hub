@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob: data:; connect-src https: http://127.0.0.1:* http://localhost:*; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Hub</title>
+  <link rel="stylesheet" href="style.css" id="__________cytoscape_stylesheet"><!-- the id tells the map library its one style rule is already here (no inline styles) -->
+</head>
+<body>
+  <header>
+    <h1>Hub</h1>
+    <span id="status" class="status">not connected</span>
+    <button id="openBriefing" type="button" class="ghost">Briefing</button>
+    <button id="openMemory" type="button" class="ghost">Memory</button>
+    <button id="openMap" type="button" class="ghost">Map</button>
+    <button id="openHealth" type="button" class="ghost" title="Is everything working?">Health <span id="healthBadge" class="badge" hidden></span></button>
+    <button id="openSettings" type="button" class="ghost">Settings</button>
+  </header>
+
+  <section id="briefingCard" class="briefing" hidden>
+    <div class="briefing-head">
+      <strong id="briefingTitle">Morning briefing</strong>
+      <span>
+        <button type="button" id="playBriefing" class="ghost small">Play</button>
+        <button type="button" id="refreshBriefing" class="ghost small">Refresh</button>
+        <button type="button" id="hideBriefing" class="ghost small">Hide</button>
+      </span>
+    </div>
+    <div id="briefingText" class="briefing-text"></div>
+    <p id="briefingMeta" class="meta"></p>
+  </section>
+
+  <main id="log" aria-live="polite"></main>
+
+  <form id="chat" autocomplete="off">
+    <textarea id="input" rows="2" placeholder="Message your hub…" required></textarea>
+    <button id="stopSpeaking" type="button" class="ghost" hidden title="Stop speaking">Stop</button>
+    <button id="mic" type="button" class="ghost" title="Tap and speak; it stops when you pause">Talk</button>
+    <button id="send" type="submit">Send</button>
+  </form>
+
+  <dialog id="settings">
+    <form method="dialog" id="settingsForm">
+      <h2>Connect to your hub</h2>
+      <label>Hub address
+        <input id="hubUrl" type="url" placeholder="https://your-mac.your-tailnet.ts.net" required>
+      </label>
+      <label>Access token
+        <input id="hubToken" type="password" placeholder="from npm run token" required>
+      </label>
+      <p class="hint">Both are saved only in this browser on this device.</p>
+      <div class="row">
+        <button type="button" id="forget" class="ghost">Forget</button>
+        <button type="submit" id="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="memory" class="wide">
+    <div class="dialog-head">
+      <h2>Memory</h2>
+      <button type="button" id="closeMemory" class="ghost">Close</button>
+    </div>
+
+    <section>
+      <h3>Add a fact</h3>
+      <form id="addFact" class="add-row">
+        <input id="addText" placeholder="e.g. I prefer tea over coffee" required>
+        <select id="addTopic" aria-label="Topic"></select>
+        <button type="submit">Add</button>
+      </form>
+      <p id="memoryError" class="hint error" hidden></p>
+    </section>
+
+    <section>
+      <h3>What the hub knows</h3>
+      <div id="topics"></div>
+    </section>
+  </dialog>
+
+  <dialog id="healthDialog" class="wide">
+    <div class="dialog-head">
+      <h2>Health</h2>
+      <button type="button" id="closeHealth" class="ghost">Close</button>
+    </div>
+    <p class="hint">Checked every hour. Backups run every night at 02:30, encrypted, to iCloud Drive.</p>
+    <ul id="healthList" class="health"></ul>
+    <div class="actions"><button type="button" id="backupNow" class="small">Back up now</button></div>
+    <p id="healthNote" class="hint"></p>
+  </dialog>
+
+  <dialog id="mapDialog" class="map-dialog">
+    <div class="map-bar">
+      <div class="tabs" role="tablist">
+        <button type="button" id="mapTabMemory" class="small" role="tab" aria-selected="true">What I know</button>
+        <button type="button" id="mapTabAi" class="ghost small" role="tab" aria-selected="false">AI connections</button>
+      </div>
+      <label class="inline" id="mapPrivateLabel"><input type="checkbox" id="mapPrivate"> Show private</label>
+      <button type="button" id="mapRefresh" class="ghost small" title="Ask the local model to link new facts now">Update links</button>
+      <button type="button" id="closeMap" class="ghost small">Close</button>
+    </div>
+    <p id="mapNote" class="map-note"></p>
+    <div id="cy" class="map-canvas" aria-label="Memory map"></div>
+    <aside id="mapDetail" class="map-detail" hidden></aside>
+  </dialog>
+
+  <script src="app.js"></script>
+  <script src="vendor/cytoscape.min.js"></script>
+  <script src="map.js"></script>
+</body>
+</html>

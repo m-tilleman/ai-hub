@@ -1,0 +1,699 @@
+// Chat page with a Memory view. Generic on purpose: no hub address or keys are baked in.
+// The hub address and access token are typed in once and stored only in this browser.
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const log = $('log');
+  const input = $('input');
+  const sendBtn = $('send');
+  const status = $('status');
+  const settingsDialog = $('settings');
+  const memoryDialog = $('memory');
+
+  // One continuous chat, kept by the hub (so every device shows the same one). The page only
+  // remembers the latest message, for "Ask the big model" / "Send anyway".
+  let lastAsked = '';
+  let threadLoaded = false;
+  let topicsCache = ['profile', 'preferences', 'habits', 'people', 'projects', 'tools', 'other'];
+
+  const store = {
+    get(k) { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+    del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
+  };
+
+  // When the page is served by the hub itself, default to that address.
+  const servedByHub = location.protocol !== 'file:' && !location.hostname.endsWith('github.io');
+  const hubUrl = () => (store.get('hubUrl') || (servedByHub ? location.origin : '')).replace(/\/$/, '');
+  const token = () => store.get('hubToken');
+
+  function el(tag, props = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === 'className') node.className = v;
+      else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+      else if (v !== undefined && v !== null && v !== false) node.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of children) if (c !== null && c !== undefined) node.append(c); // strings become text, never HTML
+    return node;
+  }
+
+  function setStatus(text, cls) {
+    status.textContent = text;
+    status.className = 'status' + (cls ? ' ' + cls : '');
+  }
+
+  function when(iso) {
+    const d = new Date(iso);
+    const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    const today = new Date();
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    if (d.toDateString() === today.toDateString()) return `Today ${time}`;
+    if (d.toDateString() === yesterday.toDateString()) return `Yesterday ${time}`;
+    return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + ` ${time}`;
+  }
+
+  /** Draw the chat so far, with a time line wherever there was a quiet gap. */
+  async function loadThread() {
+    if (threadLoaded) return;
+    const r = await call('/chat');
+    threadLoaded = true;
+    const gap = (r.sittingGapMinutes || 30) * 60_000;
+    let prev = 0;
+    const rows = [];
+    for (const m of r.messages) {
+      const t = Date.parse(m.time);
+      if (!prev || t - prev >= gap) rows.push(el('div', { className: 'sitting' }, when(m.time)));
+      prev = t;
+      const div = el('div', { className: `msg ${m.role === 'user' ? 'user' : 'hub'}` }, m.content);
+      if (m.meta) div.append(el('span', { className: 'meta' }, m.meta));
+      rows.push(div);
+    }
+    log.prepend(...rows);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function addMessage(role, text, opts = {}) {
+    const div = el('div', { className: `msg ${role}` + (opts.extraClass ? ' ' + opts.extraClass : '') }, text);
+    if (opts.notice) div.append(el('span', { className: 'notice' }, opts.notice));
+    if (opts.memories && opts.memories.length) {
+      const list = el('ul');
+      for (const m of opts.memories) list.append(el('li', {}, `${m.text} `, el('span', { className: 'tag' }, m.local ? `${m.topic} · private` : m.topic)));
+      div.append(el('details', { className: 'used' }, el('summary', {}, `used ${opts.memories.length} ${opts.memories.length === 1 ? 'memory' : 'memories'}`), list));
+    }
+    if (opts.meta) div.append(el('span', { className: 'meta' }, opts.meta));
+    if (opts.action) div.append(opts.action);
+    log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
+    return div;
+  }
+
+  async function call(path, options = {}) {
+    const res = await fetch(hubUrl() + path, {
+      ...options,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token()}`, ...(options.headers || {}) },
+    });
+    let body = {};
+    try { body = await res.json(); } catch { /* empty */ }
+    if (!res.ok) throw new Error(body.message || `Hub returned HTTP ${res.status}`);
+    return body;
+  }
+
+  const unreachable = (err) => (err instanceof TypeError ? 'Could not reach the hub. Is Tailscale on and the hub running?' : err.message);
+
+  async function checkConnection() {
+    if (!hubUrl() || !token()) { setStatus('not connected', 'bad'); return; }
+    try {
+      const s = await call('/status');
+      loadBriefing(false);
+      const brains = s.local ? `${s.local.model} + ${s.model}` : `${s.adapter} · ${s.model}`;
+      const tools = s.tools && s.tools.length ? ` · tools: ${[...new Set(s.tools.map((t) => t.split('_')[0]))].join(', ')}` : '';
+      setStatus(`${brains} · ${s.memory.facts} facts${tools}`, 'ok');
+      loadThread().catch(() => { /* the chat still works; history shows next time */ }).then(showWaitingSuggestions);
+      const hb = $('healthBadge');
+      const problems = s.health ? s.health.problems : 0;
+      hb.textContent = problems ? String(problems) : '';
+      hb.hidden = !problems;
+      hb.classList.toggle('bad', !!(s.health && s.health.bad));
+      voiceOn = !!s.voice;
+      micBtn.hidden = !voiceOn;
+      $('playBriefing').hidden = !voiceOn;
+      showWaitingApprovals();
+    } catch (err) {
+      setStatus(err instanceof TypeError ? 'hub unreachable (is Tailscale on?)' : err.message, 'bad');
+    }
+  }
+
+  // ---------- settings ----------
+
+  function openSettings() {
+    $('hubUrl').value = store.get('hubUrl') || (servedByHub ? location.origin : '');
+    $('hubToken').value = token();
+    settingsDialog.showModal();
+  }
+
+  $('openSettings').addEventListener('click', openSettings);
+  $('settingsForm').addEventListener('submit', () => {
+    store.set('hubUrl', $('hubUrl').value.trim());
+    store.set('hubToken', $('hubToken').value.trim());
+    checkConnection();
+  });
+  $('forget').addEventListener('click', () => {
+    store.del('hubUrl');
+    store.del('hubToken');
+    settingsDialog.close();
+    setStatus('not connected', 'bad');
+  });
+
+  // ---------- chat ----------
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      $('chat').requestSubmit();
+    }
+  });
+
+  function metaFor(r) {
+    const who = r.answeredBy === 'local' ? 'local' : r.answeredBy === 'cloud' ? 'big model' : r.adapter;
+    const parts = [`${who} · ${r.model}`];
+    if (r.routeReason) parts.push(r.routeReason);
+    if (r.tool) parts.push(`used ${r.tool.name.replace('_', ' ')}${r.tool.status === 'done' ? '' : ` (${r.tool.status.replace('_', ' ')})`}`);
+    if (r.masked) parts.push(`${r.masked} private ${r.masked === 1 ? 'detail' : 'details'} hidden from the cloud`);
+    return parts.join(' · ');
+  }
+
+  /** Send your message (the hub adds the chat so far) and show the reply. */
+  async function ask(extra = {}) {
+    // Only the latest answer can be re-asked; older buttons would cut the conversation short.
+    for (const b of log.querySelectorAll('.ask-big, .send-anyway')) b.remove();
+    sendBtn.disabled = true;
+    const pending = addMessage('hub', 'thinking…', { extraClass: 'pending' });
+    try {
+      const { spoken: _spoken, ...send } = extra; // "spoken" is for this page only
+      const r = await call('/chat', { method: 'POST', body: JSON.stringify({ message: lastAsked, ...send }) });
+      pending.remove();
+      if (extra.retry) for (const old of log.querySelectorAll('.msg.hub.latest')) old.classList.add('replaced');
+      for (const old of log.querySelectorAll('.msg.hub.latest')) old.classList.remove('latest');
+      const notices = [r.remembered ? `Saved to memory (${r.remembered.topic}${r.remembered.local ? ', private' : ''}).` : r.memoryNotice, r.routeNotice, r.characterNotice].filter(Boolean);
+      let action = null;
+      if (r.canAskBig) {
+        action = el('button', {
+          type: 'button', className: 'ghost small ask-big',
+          onclick: () => {
+            // Replace this local answer with the big model's (the hub swaps it in the chat too).
+            action.remove();
+            ask({ forceCloud: true, retry: true });
+          },
+        }, 'Ask the big model');
+      } else if (r.canSendAnyway) {
+        action = el('button', {
+          type: 'button', className: 'ghost small send-anyway',
+          onclick: () => {
+            const ok = confirm(
+              `Send this to the big model anyway?\n\n` +
+              `It touches ${r.privateLabel}. Those details will leave the Mini for this one message, along with any private memory facts that match. ` +
+              `Names, email addresses, phone numbers and other numbers are still hidden.`);
+            if (!ok) return;
+            action.remove();
+            ask({ forceCloud: true, allowPrivate: true, retry: true });
+          },
+        }, 'Send anyway');
+      }
+      const msg = addMessage('hub', r.reply, { meta: metaFor(r), memories: r.memories, notice: notices.join(' '), action, extraClass: 'latest' });
+      const meta = msg.querySelector('.meta');
+      if (meta && voiceOn) meta.append(el('button', { type: 'button', className: 'ghost small speak', title: 'Read this reply aloud', onclick: () => speak(r.reply) }, 'Speak'));
+      if (extra.spoken) speak(r.reply); // asked by voice: answer by voice
+      if (r.approval) msg.append(approvalCard(r.approval));
+      if (r.characterProposal) msg.append(characterCard(r.characterProposal));
+      log.scrollTop = log.scrollHeight; // cards make the reply taller
+      if (r.remembered) checkConnection();
+      return true;
+    } catch (err) {
+      pending.remove();
+      addMessage('hub', unreachable(err), { extraClass: 'error' });
+      return false;
+    } finally {
+      sendBtn.disabled = false;
+      input.focus();
+    }
+  }
+
+  // ---------- approvals ----------
+
+  /** A card for an action that needs your tap. Nothing happens until Approve is pressed. */
+  function approvalCard(a) {
+    const box = el('div', { className: 'approval', 'data-approval': a.id });
+    const result = el('p', { className: 'approval-result' });
+    const expires = new Date(a.expiresAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    const decide = async (decision) => {
+      for (const b of box.querySelectorAll('button')) b.disabled = true;
+      result.textContent = decision === 'approve' ? 'Working…' : '';
+      try {
+        const r = await call(`/approvals/${a.id}`, { method: 'POST', body: JSON.stringify({ decision }) });
+        result.textContent = r.message;
+        box.classList.add(r.status === 'done' ? 'done' : r.status === 'failed' ? 'failed' : 'declined');
+      } catch (err) {
+        result.textContent = unreachable(err);
+        box.classList.add('failed');
+      }
+      for (const b of box.querySelectorAll('button')) b.remove();
+    };
+    box.append(
+      el('strong', {}, 'Needs your approval'),
+      el('p', {}, a.summary),
+      el('span', { className: 'meta' }, `expires at ${expires}`),
+      el('div', { className: 'approval-buttons' },
+        el('button', { type: 'button', className: 'small', onclick: () => decide('approve') }, 'Approve'),
+        el('button', { type: 'button', className: 'ghost small', onclick: () => decide('decline') }, 'Decline'),
+      ),
+      result,
+    );
+    return box;
+  }
+
+  /**
+   * A suggested change to how the hub talks (Stage 8). Approve applies it; Reword lets you change the
+   * wording first. Nothing changes from typing or saying "yes".
+   */
+  function characterCard(p) {
+    const box = el('div', { className: 'approval character', 'data-proposal': p.id });
+    const result = el('p', { className: 'approval-result' });
+    const decide = async (decision, text) => {
+      for (const b of box.querySelectorAll('button, input')) b.disabled = true;
+      try {
+        const r = await call(`/character/proposals/${p.id}`, { method: 'POST', body: JSON.stringify(text ? { decision, text } : { decision }) });
+        result.textContent = r.message;
+        box.classList.add(r.status === 'done' ? 'done' : 'declined');
+        for (const b of box.querySelectorAll('.approval-buttons, input')) b.remove();
+      } catch (err) {
+        result.textContent = unreachable(err);
+        for (const b of box.querySelectorAll('button, input')) b.disabled = false;
+      }
+    };
+    const buttons = el('div', { className: 'approval-buttons' },
+      el('button', { type: 'button', className: 'small', onclick: () => decide('approve') }, 'Approve'),
+      p.action !== 'remove'
+        ? el('button', { type: 'button', className: 'ghost small', onclick: () => {
+            const input = el('input', { value: p.text, 'aria-label': 'New wording' });
+            buttons.replaceChildren(
+              el('button', { type: 'button', className: 'small', onclick: () => decide('approve', input.value) }, 'Approve this wording'),
+              el('button', { type: 'button', className: 'ghost small', onclick: () => decide('decline') }, 'Decline'),
+            );
+            box.insertBefore(input, buttons);
+            input.focus();
+          } }, 'Reword')
+        : null,
+      el('button', { type: 'button', className: 'ghost small', onclick: () => decide('decline') }, 'Decline'),
+    );
+    box.append(
+      el('strong', {}, 'Change how I talk?'),
+      el('p', {}, p.summary),
+      el('span', { className: 'meta' }, p.source === 'weekly' ? `From the weekly check: ${p.reason}` : 'Nothing changes unless you tap Approve.'),
+      buttons,
+      result,
+    );
+    return box;
+  }
+
+  /** After a reload, show personality suggestions still waiting (including the weekly one). */
+  async function showWaitingSuggestions() {
+    try {
+      const r = await call('/character');
+      for (const p of r.pending) {
+        if (log.querySelector(`[data-proposal="${p.id}"]`)) continue;
+        log.append(el('div', { className: 'msg hub' }, p.source === 'weekly' ? 'I noticed something this week:' : 'Still waiting for your answer:', characterCard(p)));
+      }
+      log.scrollTop = log.scrollHeight;
+    } catch { /* not important enough to show an error */ }
+  }
+
+  /** After a reload, show any approvals still waiting (they expire after 15 minutes). */
+  async function showWaitingApprovals() {
+    try {
+      const r = await call('/approvals');
+      for (const a of r.approvals) {
+        if (log.querySelector(`[data-approval="${a.id}"]`)) continue;
+        log.append(el('div', { className: 'msg hub' }, 'Still waiting for your approval:', approvalCard(a)));
+      }
+    } catch { /* not important enough to show an error */ }
+  }
+
+  async function sendText(text, opts = {}) {
+    if (!text) return;
+    if (!hubUrl() || !token()) { openSettings(); return; }
+    input.value = '';
+    addMessage('user', text, opts.spoken ? { meta: 'spoken' } : {});
+    lastAsked = text;
+    await ask(opts.spoken ? { spoken: true } : {}); // an unanswered message isn't saved: just send it again
+  }
+
+  $('chat').addEventListener('submit', (e) => {
+    e.preventDefault();
+    sendText(input.value.trim());
+  });
+
+  // ---------- voice (Stage 6) ----------
+  // Tap Talk, speak, and it stops by itself when you pause. Whisper on the Mini turns it into text,
+  // which is sent like a typed message; the reply is read aloud by the Mini's voice.
+  // A spoken "yes" never approves anything: approvals and "Send anyway" are buttons only.
+
+  let voiceOn = false;
+  const micBtn = $('mic');
+  const stopBtn = $('stopSpeaking');
+  const player = new Audio();
+  player.preload = 'auto';
+  let speakRun = 0; // bumps to cancel whatever is being spoken
+  const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+
+  /** iPhones only play sound started by a tap: play a silent clip during the tap to unlock the player. */
+  function unlockAudio() {
+    player.src = SILENT_WAV;
+    player.play().catch(() => {});
+  }
+
+  function stopSpeaking() {
+    speakRun++;
+    player.pause();
+    stopBtn.hidden = true;
+  }
+  stopBtn.addEventListener('click', stopSpeaking);
+
+  /** Split into sentence-sized pieces so the first one starts playing quickly. */
+  function chunks(text) {
+    const parts = text.replace(/\s+/g, ' ').match(/[^.!?\n]+[.!?]*\s*/g) || [text];
+    const out = [];
+    for (const p of parts) {
+      const last = out.length - 1;
+      if (last >= 0 && (out[last].length < 60 || out[last].length + p.length < 180) && out.length > 1) out[last] += p;
+      else out.push(p);
+    }
+    return out.map((c) => c.trim()).filter(Boolean);
+  }
+
+  async function fetchSpeech(text) {
+    const res = await fetch(hubUrl() + '/voice/speak', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token()}` },
+      body: JSON.stringify({ text }),
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { msg = (await res.json()).message || msg; } catch { /* audio error */ }
+      throw new Error(msg);
+    }
+    return URL.createObjectURL(await res.blob());
+  }
+
+  function playUrl(url, run) {
+    return new Promise((resolve) => {
+      if (run !== speakRun) return resolve();
+      const done = () => { player.onended = player.onerror = player.onpause = null; resolve(); };
+      player.onended = done;
+      player.onerror = done;
+      player.onpause = done;
+      player.src = url;
+      player.play().catch(done);
+    });
+  }
+
+  async function speak(text) {
+    if (!voiceOn || !text) return;
+    stopSpeaking();
+    const run = ++speakRun;
+    stopBtn.hidden = false;
+    const pieces = chunks(text);
+    let next = fetchSpeech(pieces[0]);
+    try {
+      for (let i = 0; i < pieces.length && run === speakRun; i++) {
+        const url = await next;
+        if (i + 1 < pieces.length) next = fetchSpeech(pieces[i + 1]); // make the next while this one plays
+        await playUrl(url, run);
+        URL.revokeObjectURL(url);
+      }
+    } catch (err) {
+      if (run === speakRun) setStatus(`Couldn't speak: ${unreachable(err)}`, 'bad');
+    } finally {
+      if (run === speakRun) stopBtn.hidden = true;
+    }
+  }
+
+  let recording = null; // { recorder, stream, ctx, timer }
+
+  function pickMime() {
+    for (const t of ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus']) {
+      if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) return t;
+    }
+    return '';
+  }
+
+  function setMic(state) {
+    micBtn.classList.toggle('listening', state === 'listening');
+    micBtn.classList.toggle('working', state === 'working');
+    micBtn.textContent = state === 'listening' ? 'Stop' : state === 'working' ? 'Listening…' : 'Talk';
+    micBtn.disabled = state === 'working';
+  }
+
+  async function startListening() {
+    if (!window.isSecureContext || !navigator.mediaDevices || !window.MediaRecorder) {
+      addMessage('hub', 'The browser only allows the microphone on a secure page. Open the hub through its Tailscale https://… address (or at http://localhost:8787 on the Mini itself).', { extraClass: 'error' });
+      return;
+    }
+    if (!hubUrl() || !token()) { openSettings(); return; }
+    stopSpeaking();
+    unlockAudio();
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch {
+      addMessage('hub', 'Microphone access was blocked. Allow it for this page in the browser settings, then try again.', { extraClass: 'error' });
+      return;
+    }
+    const mimeType = pickMime();
+    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    const parts = [];
+    recorder.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+    recorder.onstop = () => finishListening(parts, recorder.mimeType || mimeType || 'audio/webm');
+
+    // Stop by itself after ~1.5 s of quiet once you've started talking (or 8 s of nothing at all).
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const buf = new Float32Array(analyser.fftSize);
+    const started = Date.now();
+    let heard = false;
+    let quietSince = Date.now();
+    const timer = setInterval(() => {
+      analyser.getFloatTimeDomainData(buf);
+      let sum = 0;
+      for (const v of buf) sum += v * v;
+      const loud = Math.sqrt(sum / buf.length) > 0.02;
+      const now = Date.now();
+      if (loud) { heard = true; quietSince = now; }
+      if ((heard && now - quietSince > 1500) || (!heard && now - started > 8000) || now - started > 60000) stopListening();
+    }, 100);
+
+    recording = { recorder, stream, ctx, timer };
+    recorder.start(250);
+    setMic('listening');
+  }
+
+  function stopListening() {
+    if (!recording) return;
+    const { recorder, stream, ctx, timer } = recording;
+    recording = null;
+    clearInterval(timer);
+    ctx.close().catch(() => {});
+    stream.getTracks().forEach((t) => t.stop());
+    if (recorder.state !== 'inactive') recorder.stop();
+    setMic('working');
+  }
+
+  async function finishListening(parts, mimeType) {
+    try {
+      const blob = new Blob(parts, { type: mimeType });
+      if (blob.size < 2000) { setMic('idle'); return; } // nothing recorded
+      const res = await fetch(hubUrl() + '/voice/transcribe', {
+        method: 'POST',
+        headers: { 'content-type': mimeType.split(';')[0], authorization: `Bearer ${token()}` },
+        body: blob,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
+      setMic('idle');
+      if (!body.text) { setStatus("Didn't catch that. Tap Talk and try again.", 'bad'); return; }
+      await sendText(body.text, { spoken: true });
+    } catch (err) {
+      setMic('idle');
+      addMessage('hub', `Voice didn't work: ${unreachable(err)}`, { extraClass: 'error' });
+    }
+  }
+
+  micBtn.addEventListener('click', () => (recording ? stopListening() : startListening()));
+  $('playBriefing').addEventListener('click', () => {
+    unlockAudio();
+    speak($('briefingText').textContent);
+  });
+
+  // ---------- health (Stage 9) ----------
+
+  function renderHealth(checks) {
+    const icon = { ok: '✓', warn: '!', bad: '✕' };
+    $('healthList').replaceChildren(...checks.map((c) =>
+      el('li', { className: c.level },
+        el('span', { className: 'health-icon', 'aria-hidden': 'true' }, icon[c.level]),
+        el('div', {}, el('strong', {}, c.title), el('p', {}, c.detail), c.fix ? el('p', { className: 'fix' }, c.fix) : null),
+      )));
+    const n = checks.filter((c) => c.level !== 'ok').length;
+    $('healthBadge').textContent = n ? String(n) : '';
+    $('healthBadge').hidden = !n;
+  }
+
+  $('openHealth').addEventListener('click', async () => {
+    if (!hubUrl() || !token()) { openSettings(); return; }
+    $('healthNote').textContent = 'Checking…';
+    $('healthDialog').showModal();
+    try {
+      const r = await call('/health/details');
+      renderHealth(r.checks);
+      $('healthNote').textContent = '';
+    } catch (err) { $('healthNote').textContent = unreachable(err); }
+  });
+  $('closeHealth').addEventListener('click', () => $('healthDialog').close());
+  $('backupNow').addEventListener('click', async () => {
+    $('backupNow').disabled = true;
+    $('healthNote').textContent = 'Backing up…';
+    try {
+      const r = await call('/backup', { method: 'POST' });
+      renderHealth(r.checks);
+      $('healthNote').textContent = `Done: ${r.name} (${Math.max(1, Math.round(r.bytes / 1024))} KB, encrypted).`;
+    } catch (err) { $('healthNote').textContent = unreachable(err); }
+    $('backupNow').disabled = false;
+  });
+
+  // ---------- memory view ----------
+
+  function topicSelect(selected) {
+    const sel = el('select', { 'aria-label': 'Topic' });
+    for (const t of topicsCache) sel.append(el('option', { value: t, selected: t === selected }, t));
+    return sel;
+  }
+
+  function showMemoryError(msg) {
+    const p = $('memoryError');
+    p.textContent = msg || '';
+    p.hidden = !msg;
+  }
+
+  async function memoryAction(fn) {
+    showMemoryError('');
+    try {
+      await fn();
+      await renderMemory();
+      checkConnection();
+    } catch (err) {
+      showMemoryError(unreachable(err));
+    }
+  }
+
+  function factRow(f) {
+    const text = el('span', { className: 'fact-text' }, f.text);
+    const label = (f.origin === 'stated' ? 'you said' : f.confirmed ? 'inferred · confirmed' : 'inferred') + (f.local ? ' · private' : '');
+    const li = el('li', {}, text, el('span', { className: 'tag' }, `${label} · ${f.date}`));
+    const actions = el('span', { className: 'actions' });
+    actions.append(
+      el('button', {
+        type: 'button', className: 'ghost small',
+        onclick: () => {
+          const edit = el('input', { value: f.text });
+          const sel = topicSelect(f.topic);
+          const save = el('button', { type: 'button', className: 'small', onclick: () => memoryAction(() => call(`/memory/${f.id}`, { method: 'PATCH', body: JSON.stringify({ text: edit.value, topic: sel.value }) })) }, 'Save');
+          const cancel = el('button', { type: 'button', className: 'ghost small', onclick: () => renderMemory() }, 'Cancel');
+          li.replaceChildren(el('div', { className: 'edit-row' }, edit, sel, save, cancel));
+          edit.focus();
+        },
+      }, 'Edit'),
+      el('button', {
+        type: 'button', className: 'ghost small',
+        title: f.local ? 'Allow this fact to be sent to the big model' : 'Only ever show this fact to the local model',
+        onclick: () => memoryAction(() => call(`/memory/${f.id}`, { method: 'PATCH', body: JSON.stringify({ local: !f.local }) })),
+      }, f.local ? 'Make shareable' : 'Make private'),
+      el('button', {
+        type: 'button', className: 'ghost small danger',
+        onclick: () => { if (confirm(`Delete this fact?\n\n${f.text}`)) memoryAction(() => call(`/memory/${f.id}`, { method: 'DELETE' })); },
+      }, 'Delete'),
+    );
+    li.append(actions);
+    return li;
+  }
+
+  async function renderMemory() {
+    const m = await call('/memory');
+    topicsCache = m.suggestedTopics;
+
+    const addTopic = $('addTopic');
+    const current = addTopic.value;
+    addTopic.replaceChildren(el('option', { value: '' }, 'auto topic'), ...topicsCache.map((t) => el('option', { value: t, selected: t === current }, t)));
+
+
+    const topics = $('topics');
+    topics.replaceChildren();
+    const names = Object.keys(m.topics).filter((t) => m.topics[t].length);
+    if (!names.length) topics.append(el('p', { className: 'hint' }, 'Nothing yet. Just chat: the hub saves what’s worth keeping when the chat goes quiet. You can also add a fact above.'));
+    for (const t of names) {
+      topics.append(el('h4', {}, `${t} (${m.topics[t].length})`), el('ul', { className: 'facts' }, ...m.topics[t].map(factRow)));
+    }
+  }
+
+  $('openMemory').addEventListener('click', async () => {
+    if (!hubUrl() || !token()) { openSettings(); return; }
+    showMemoryError('');
+    memoryDialog.showModal();
+    try { await renderMemory(); } catch (err) { showMemoryError(unreachable(err)); }
+  });
+  $('closeMemory').addEventListener('click', () => memoryDialog.close());
+
+  $('addFact').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = $('addText').value.trim();
+    if (!text) return;
+    memoryAction(async () => {
+      await call('/memory', { method: 'POST', body: JSON.stringify({ text, topic: $('addTopic').value || undefined }) });
+      $('addText').value = '';
+    });
+  });
+
+  // ---------- morning briefing ----------
+
+  const card = $('briefingCard');
+
+  function showBriefing(b, today) {
+    if (!b) {
+      $('briefingTitle').textContent = 'Morning briefing';
+      $('briefingText').textContent = 'No briefing yet. Tap Refresh to make one now.';
+      $('briefingMeta').textContent = '';
+    } else {
+      const day = new Date(b.createdAt).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+      $('briefingTitle').textContent = b.date === today ? 'This morning' : `Briefing from ${day}`;
+      $('briefingText').textContent = b.text; // plain text, never HTML
+      const when = new Date(b.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      $('briefingMeta').textContent = `made at ${when} by ${b.composedBy === 'template' ? 'the plain template' : b.composedBy}` +
+        (b.problems && b.problems.length ? ` · problems: ${b.problems.join('; ')}` : '');
+    }
+    card.dataset.date = b ? b.date : '';
+    card.hidden = false;
+  }
+
+  async function loadBriefing(force) {
+    if (!hubUrl() || !token()) return;
+    try {
+      const r = await call('/briefing');
+      const dismissed = store.get('briefingHidden') === (r.briefing && r.briefing.date);
+      if (force || (r.briefing && r.briefing.date === r.today && !dismissed)) showBriefing(r.briefing, r.today);
+    } catch { /* the chat still works without it */ }
+  }
+
+  $('openBriefing').addEventListener('click', () => loadBriefing(true));
+  $('hideBriefing').addEventListener('click', () => {
+    card.hidden = true;
+    store.set('briefingHidden', card.dataset.date || '');
+  });
+  $('refreshBriefing').addEventListener('click', async () => {
+    $('briefingText').textContent = 'Making a fresh briefing (weather, calendar, pending)… this takes a little while.';
+    $('briefingMeta').textContent = '';
+    try {
+      const b = await call('/briefing', { method: 'POST' });
+      showBriefing(b, b.date);
+    } catch (err) {
+      $('briefingText').textContent = unreachable(err);
+    }
+  });
+
+  // A small, read-only handle for map.js (same page, same token). Nothing else is exposed.
+  window.AIHub = Object.freeze({ call, el, unreachable, ready: () => !!(hubUrl() && token()), openSettings, refreshStatus: () => checkConnection() });
+
+  checkConnection(); // also loads today's briefing once connected
+  if (!hubUrl() || !token()) openSettings();
+})();
