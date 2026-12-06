@@ -167,15 +167,14 @@
   textarea { display: block; width: 100%; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; line-height: 1.5; max-height: 38vh; min-height: 27px; padding: 0; }
   textarea:focus-visible { outline: none; }
   textarea::placeholder { color: var(--faint); }
-  .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
-  .hint { font-size: 12px; color: var(--faint); padding-left: 2px; } @media (hover: none), (max-width: 820px) { .hint { display: none; } }
+  .bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
   .bar-r { display: flex; align-items: center; gap: 6px; margin-left: auto; }
   .mic { width: 40px; height: 40px; border-radius: 50%; color: var(--dim); display: inline-flex; align-items: center; justify-content: center; transition: background .15s, color .15s; }
   .mic:hover { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
   .mic.on { color: #fff; background: var(--danger); animation: ring 1.4s infinite; }
   @keyframes ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 45%, transparent); } 100% { box-shadow: 0 0 0 12px transparent; } }
   #send { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: inline-flex; align-items: center; justify-content: center; transition: transform .1s, opacity .15s, background .15s; }
-  #send:active { transform: scale(.92); } #send:disabled { opacity: .35; cursor: default; }
+  #send:active { transform: scale(.92); } #send.idle { opacity: .35; }
   #send.is-stop { background: var(--text); color: var(--bg); }
   #send svg { stroke-width: 2.2; }
 
@@ -250,12 +249,11 @@
     <div class="composer">
       <div id="chips" role="toolbar" aria-label="Quick actions"></div>
       <form id="form" autocomplete="off">
-        <textarea id="input" rows="1" placeholder="Message your hub" enterkeyhint="send" aria-label="Message"></textarea>
+        <textarea id="input" rows="1" placeholder="Message your hub" enterkeyhint="enter" aria-label="Message"></textarea>
         <div class="bar">
-          <span class="hint">Enter to send · Shift+Enter for a new line, or start a list with “-”</span>
           <div class="bar-r">
             <button class="mic" id="mic" type="button" aria-label="Voice typing"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-            <button id="send" type="submit" aria-label="Send" disabled><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+            <button id="send" type="submit" aria-label="Send" class="idle"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
           </div>
         </div>
       </form>
@@ -580,7 +578,7 @@
     S.busy = b; sendBtn.classList.toggle('is-stop', b); sendBtn.innerHTML = b ? I.stop : I.send; sendBtn.setAttribute('aria-label', b ? 'Stop' : 'Send');
     syncSendEnabled();
   }
-  const syncSendEnabled = () => { sendBtn.disabled = !S.busy && !input.value.trim(); };
+  const syncSendEnabled = () => { sendBtn.classList.toggle('idle', !S.busy && !input.value.trim()); };
   function stop() { if (S.ctl) S.ctl.abort(); }
 
   async function send(text) {
@@ -631,28 +629,28 @@
 
   // ---------- composer behavior ----------
   function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, Math.round(innerHeight * 0.38)) + 'px'; }
-  input.addEventListener('input', () => { autosize(); syncSendEnabled(); });
+  for (const ev of ['input', 'keyup', 'change', 'compositionend', 'paste', 'cut', 'focus']) input.addEventListener(ev, () => setTimeout(() => { autosize(); syncSendEnabled(); }, ev === 'paste' || ev === 'cut' ? 30 : 0));
   function replaceRange(a, b, text) {
     input.focus(); input.setSelectionRange(a, b);
     if (!document.execCommand || !document.execCommand('insertText', false, text)) { input.setRangeText(text, a, b, 'end'); input.dispatchEvent(new Event('input', { bubbles: true })); }
   }
-  // Shift+Enter inside a list line continues the list. "-" alone starts one. An empty bullet ends it.
+  // Return always makes a new line. Inside a list it continues the list; "-" alone starts one; an empty bullet ends it.
   function handleList(e) {
     const s = input.selectionStart; if (s !== input.selectionEnd) return false;
     const v = input.value, a = v.lastIndexOf('\n', s - 1) + 1, nl = v.indexOf('\n', s), b = nl < 0 ? v.length : nl;
     if (s !== b) return false;
     const line = v.slice(a, b); let m;
-    if ((m = line.match(/^(\s*)([-*•])$/))) { e.preventDefault(); replaceRange(a, b, m[1] + '- '); return true; }
-    if ((m = line.match(/^(\s*)([-*•])\s+$/)) || (m = line.match(/^(\s*)(\d+)([.)])\s+$/))) { e.preventDefault(); replaceRange(a, b, ''); return true; }
-    if ((m = line.match(/^(\s*)([-*•])\s+\S/))) { e.preventDefault(); replaceRange(s, s, '\n' + m[1] + m[2] + ' '); return true; }
+    if ((m = line.match(/^(\s*)[-*]\s*$/))) { e.preventDefault(); replaceRange(a, b, m[1] + '\u2022 '); return true; }
+    if ((m = line.match(/^(\s*)\u2022\s*$/)) || (m = line.match(/^(\s*)(\d+)[.)]\s*$/))) { e.preventDefault(); replaceRange(a, b, ''); return true; }
+    if ((m = line.match(/^(\s*)([-*\u2022])\s+\S/))) { e.preventDefault(); replaceRange(s, s, '\n' + m[1] + '\u2022 '); return true; }
     if ((m = line.match(/^(\s*)(\d+)([.)])\s+\S/))) { e.preventDefault(); replaceRange(s, s, '\n' + m[1] + (parseInt(m[2], 10) + 1) + m[3] + ' '); return true; }
     return false;
   }
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && S.busy) { e.preventDefault(); stop(); return; }
     if (e.key !== 'Enter' || e.isComposing) return;
-    if (e.shiftKey || !finePointer) { handleList(e); return; } // phones: Return makes a new line, and continues lists too
-    e.preventDefault(); submit();
+    if ((e.metaKey || e.ctrlKey) && finePointer) { e.preventDefault(); submit(); return; } // Cmd/Ctrl+Return sends on a keyboard
+    handleList(e); // otherwise the browser inserts the line break itself
   });
 
   // ---------- quick actions with tooltips ----------
