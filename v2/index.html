@@ -488,13 +488,21 @@
   async function ping() {
     const { url, token } = cfg(); if (!url || !token) { setOnline(null, 'Not set up'); return false; }
     try { await api('/health', { signal: AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined }); setOnline(true); return true; }
-    catch (e) { setOnline(false, e.status === 401 ? 'Wrong token' : 'Offline'); ping.err = e; return false; }
+    catch (e) { setOnline(false, e.status === 401 ? 'Wrong token' : 'Offline · ' + (e.name === 'TimeoutError' || e.name === 'AbortError' ? 'timed out' : (e.message || e.name))); ping.err = e; return false; }
   }
-  async function loadList() {
+  async function loadList(retry) {
     try { const r = await api('/conversations'); S.convs = r.conversations || []; cacheConvs(); setOnline(true); }
-    catch (e) { if (e.status === 401) setOnline(false, 'Wrong token'); else if (e.status !== 0) setOnline(false); }
+    catch (e) {
+      if (e.status === 401) setOnline(false, 'Wrong token');
+      else if (e.status !== 0) {
+        if (!retry) { await new Promise((res) => setTimeout(res, 1500)); return loadList(true); } // phones drop idle connections; try once more
+        if (await ping()) setOnline(true, 'Connected · history failed: ' + (e.message || e.name));
+      }
+    }
     renderConvs();
   }
+  $('sbStatus').parentElement.style.cursor = 'pointer';
+  $('sbStatus').parentElement.onclick = async () => { setOnline(null, 'Checking…'); if (await ping()) loadList(); };
 
   // ---------- thread ----------
   let stick = true;
