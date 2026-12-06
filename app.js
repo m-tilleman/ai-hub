@@ -14,6 +14,9 @@
   // One continuous chat, kept by the hub (so every device shows the same one). The page only
   // remembers the latest message, for "Ask the big model" / "Send anyway".
   let lastAsked = '';
+  let lastAttachment = null; // sent again with "Send anyway"
+  let pendingAttachment = null; // chosen, not sent yet
+  let inflight = null; // the reply being waited for (Stop cancels it)
   let threadLoaded = false;
   let topicsCache = ['profile', 'preferences', 'habits', 'people', 'projects', 'tools', 'other'];
 
@@ -43,6 +46,45 @@
     return node;
   }
 
+  // Message text with simple lists ("- ", "• ", "1. ") and **bold**, built as DOM nodes (never HTML).
+  const BULLET = /^\s*[-*•·]\s+(.*)$/;
+  const NUMBERED = /^\s*\d{1,3}[.)]\s+(.*)$/;
+  const FILE_LABEL = /^\[attached (photo|file): (.+)\]$/;
+  function inline(text) {
+    const frag = document.createDocumentFragment();
+    text.split(/(\*\*[^*\n]+\*\*)/).forEach((part, i) => {
+      if (i % 2) frag.append(el('strong', {}, part.slice(2, -2)));
+      else if (part) frag.append(part);
+    });
+    return frag;
+  }
+  function richText(text) {
+    const frag = document.createDocumentFragment();
+    let para = [];
+    let list = null;
+    const flushPara = () => { if (para.length) frag.append(inline(para.join('\n'))); para = []; };
+    for (const line of String(text).split('\n')) {
+      const b = BULLET.exec(line);
+      const n = b ? null : NUMBERED.exec(line);
+      const f = FILE_LABEL.exec(line.trim());
+      if (b || n) {
+        flushPara();
+        const tag = b ? 'ul' : 'ol';
+        if (!list || list.tagName.toLowerCase() !== tag) { list = el(tag); frag.append(list); }
+        list.append(el('li', {}, inline((b || n)[1])));
+      } else if (f) {
+        flushPara(); list = null;
+        frag.append(el('span', { className: 'file-tag' }, `📎 ${f[2]}`));
+      } else {
+        if (list && !line.trim()) continue; // a blank line right after a list
+        list = null;
+        para.push(line);
+      }
+    }
+    flushPara();
+    return frag;
+  }
+
   function setStatus(text, cls) {
     status.textContent = text;
     status.className = 'status' + (cls ? ' ' + cls : '');
@@ -70,7 +112,7 @@
       const t = Date.parse(m.time);
       if (!prev || t - prev >= gap) rows.push(el('div', { className: 'sitting' }, when(m.time)));
       prev = t;
-      const div = el('div', { className: `msg ${m.role === 'user' ? 'user' : 'hub'}` }, m.content);
+      const div = el('div', { className: `msg ${m.role === 'user' ? 'user' : 'hub'}` }, richText(m.content));
       if (m.meta) div.append(el('span', { className: 'meta' }, m.meta));
       rows.push(div);
     }
@@ -79,7 +121,7 @@
   }
 
   function addMessage(role, text, opts = {}) {
-    const div = el('div', { className: `msg ${role}` + (opts.extraClass ? ' ' + opts.extraClass : '') }, text);
+    const div = el('div', { className: `msg ${role}` + (opts.extraClass ? ' ' + opts.extraClass : '') }, opts.image ? el('img', { className: 'attached', src: opts.image, alt: 'attached photo' }) : null, richText(text));
     if (opts.notice) div.append(el('span', { className: 'notice' }, opts.notice));
     if (opts.memories && opts.memories.length) {
       const list = el('ul');
@@ -210,14 +252,45 @@
   const fitInput = () => {
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 160) + 'px';
-    $('chat').classList.toggle('has-text', !!input.value.trim());
+    $('chat').classList.toggle('has-text', !!input.value.trim() || !!pendingAttachment);
   };
   input.addEventListener('input', fitInput);
   $('chat').addEventListener('submit', () => setTimeout(fitInput, 0));
 
   // On a phone, Return makes a new line (the Send button sends); on a keyboard, Enter sends.
   const touch = window.matchMedia('(pointer: coarse)').matches;
+  // Bullets: the list button starts or ends "• " on the current line; Return continues the list,
+  // and Return on an empty bullet ends it (like Notes).
+  const lineAt = (pos) => {
+    const start = input.value.lastIndexOf('\n', pos - 1) + 1;
+    const nl = input.value.indexOf('\n', pos);
+    return { start, end: nl === -1 ? input.value.length : nl };
+  };
+  const replaceRange = (from, to, text, caret) => {
+    input.setRangeText(text, from, to, 'end');
+    if (caret !== undefined) input.setSelectionRange(caret, caret);
+    fitInput();
+  };
+  $('bullet').addEventListener('click', () => {
+    const pos = input.selectionStart;
+    const { start } = lineAt(pos);
+    const m = /^\s*[-*•]\s/.exec(input.value.slice(start));
+    if (m) replaceRange(start, start + m[0].length, '', Math.max(start, pos - m[0].length));
+    else replaceRange(start, start, '• ', pos + 2);
+    input.focus();
+  });
   input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && input.selectionStart === input.selectionEnd) {
+      const pos = input.selectionStart;
+      const { start, end } = lineAt(pos);
+      const m = /^(\s*)([-*•])\s/.exec(input.value.slice(start, end));
+      if (m) {
+        e.preventDefault();
+        if (input.value.slice(start, end).trim() === m[2]) replaceRange(start, end, ''); // empty bullet: end the list
+        else replaceRange(pos, pos, `\n${m[1]}${m[2]} `);
+        return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) {
       e.preventDefault();
       $('chat').requestSubmit();
@@ -237,15 +310,19 @@
   async function ask(extra = {}) {
     // Only the latest answer can be re-asked; older buttons would cut the conversation short.
     for (const b of log.querySelectorAll('.ask-big, .send-anyway')) b.remove();
-    sendBtn.disabled = true;
     const pending = addMessage('hub', 'thinking…', { extraClass: 'pending' });
+    const stopper = new AbortController();
+    inflight = stopper;
+    $('chat').classList.add('busy');
+    sendBtn.setAttribute('aria-label', 'Stop');
     try {
       const { spoken: _spoken, ...send } = extra; // "spoken" is for this page only
-      const r = await call('/chat', { method: 'POST', body: JSON.stringify({ message: lastAsked, ...send }) });
+      const attachment = lastAttachment ? { kind: lastAttachment.kind, name: lastAttachment.name, mime: lastAttachment.mime, data: lastAttachment.data, text: lastAttachment.text } : undefined;
+      const r = await call('/chat', { method: 'POST', body: JSON.stringify({ message: lastAsked, ...send, attachment }), signal: stopper.signal });
       pending.remove();
       if (extra.retry) for (const old of log.querySelectorAll('.msg.hub.latest')) old.classList.add('replaced');
       for (const old of log.querySelectorAll('.msg.hub.latest')) old.classList.remove('latest');
-      const notices = [r.remembered ? `Saved to memory (${r.remembered.topic}${r.remembered.local ? ', private' : ''}).` : r.memoryNotice, r.routeNotice, r.characterNotice].filter(Boolean);
+      const notices = [r.remembered ? `Saved to memory (${r.remembered.topic}${r.remembered.local ? ', private' : ''}).` : r.rememberedCount ? `Saved ${r.rememberedCount} facts to memory.` : r.memoryNotice, r.routeNotice, r.characterNotice].filter(Boolean);
       let action = null;
       if (r.canAskBig) {
         action = el('button', {
@@ -277,14 +354,26 @@
       if (r.approval) msg.append(approvalCard(r.approval));
       if (r.characterProposal) msg.append(characterCard(r.characterProposal));
       log.scrollTop = log.scrollHeight; // cards make the reply taller
-      if (r.remembered) checkConnection();
+      if (r.remembered || r.rememberedCount) checkConnection();
       return true;
     } catch (err) {
       pending.remove();
+      if (stopper.signal.aborted) {
+        // Stopped: the hub saves nothing, so put the message back to edit or send again.
+        const mine = [...log.querySelectorAll('.msg.user')].pop();
+        if (mine && !extra.retry) {
+          mine.classList.add('stopped');
+          mine.append(el('span', { className: 'meta' }, 'stopped · not saved'));
+          if (!input.value.trim()) { input.value = lastAsked; if (lastAttachment) setAttachment(lastAttachment); fitInput(); }
+        } else addMessage('hub', 'Stopped.', { extraClass: 'pending' });
+        return false;
+      }
       addMessage('hub', unreachable(err), { extraClass: 'error' });
       return false;
     } finally {
-      sendBtn.disabled = false;
+      if (inflight === stopper) inflight = null;
+      $('chat').classList.remove('busy');
+      sendBtn.setAttribute('aria-label', 'Send');
       input.focus();
     }
   }
@@ -390,17 +479,81 @@
   }
 
   async function sendText(text, opts = {}) {
-    if (!text) return;
+    if (inflight) return;
+    const att = opts.spoken ? null : pendingAttachment;
+    if (!text && !att) return;
     if (!hubUrl() || !token()) { openSettings(); return; }
     input.value = '';
-    addMessage('user', text, opts.spoken ? { meta: 'spoken' } : {});
+    setAttachment(null);
+    const shown = att ? (text ? `${text}\n` : '') + `[attached ${att.kind === 'image' ? 'photo' : 'file'}: ${att.name}]` : text;
+    addMessage('user', shown, { ...(opts.spoken ? { meta: 'spoken' } : {}), image: att?.preview });
     lastAsked = text;
+    lastAttachment = att;
     await ask(opts.spoken ? { spoken: true } : {}); // an unanswered message isn't saved: just send it again
   }
 
   $('chat').addEventListener('submit', (e) => {
     e.preventDefault();
     sendText(input.value.trim());
+  });
+  // While the hub is thinking, the Send button is a Stop button.
+  sendBtn.addEventListener('click', (e) => {
+    if (!inflight) return;
+    e.preventDefault();
+    inflight.abort();
+  });
+
+  // ---------- attachments: one photo or text file per message, as a reference ----------
+  const fileInput = $('file');
+  const chip = $('attachChip');
+  const MAX_TEXT = 12000; // matches the hub: the Mini's model reads about 4,000 tokens at once
+  function setAttachment(att, error) {
+    pendingAttachment = att;
+    chip.replaceChildren();
+    chip.classList.toggle('error', !!error);
+    chip.hidden = !att && !error;
+    if (att || error) {
+      if (att?.preview) chip.append(el('img', { src: att.preview, alt: '' }));
+      else if (att) chip.append('📄');
+      chip.append(el('span', { className: 'name' }, error || att.name));
+      chip.append(el('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Remove attachment', onclick: () => setAttachment(null) }, '✕'));
+    }
+    fitInput();
+  }
+  const loadImage = (src) => new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => fail(new Error('Couldn’t open that photo. Try a JPEG or PNG.')); i.src = src; });
+  async function readAttachment(f) {
+    if (f.type.startsWith('image/')) {
+      // Shrink on the phone: smaller to send, and plenty for the model to read.
+      // A data: address, which the page's security policy allows (blob: isn't).
+      const url = await new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => fail(new Error('Couldn’t read that photo.')); r.readAsDataURL(f); });
+      {
+        const img = await loadImage(url);
+        const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.naturalWidth * scale);
+        c.height = Math.round(img.naturalHeight * scale);
+        const g = c.getContext('2d');
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, 0, 0, c.width, c.height);
+        const dataUrl = c.toDataURL('image/jpeg', 0.85);
+        return { kind: 'image', name: f.name || 'photo.jpg', mime: 'image/jpeg', data: dataUrl.split(',')[1], preview: dataUrl };
+      }
+    }
+    if (!/^text\//.test(f.type) && !/\.(txt|md|csv|tsv|json|log)$/i.test(f.name) && f.type !== 'application/json')
+      throw new Error('Attach a photo or a text file (.txt, .md, .csv, .json). PDFs and Word files aren’t supported yet.');
+    if (f.size > 4 * MAX_TEXT) throw new Error(`That file is too long. Text files can be up to about ${MAX_TEXT.toLocaleString()} characters.`);
+    const text = await f.text();
+    if (!text.trim()) throw new Error('That file is empty.');
+    if (text.length > MAX_TEXT) throw new Error(`That file is too long (${text.length.toLocaleString()} characters; up to ${MAX_TEXT.toLocaleString()}). Paste the part you need instead.`);
+    return { kind: 'text', name: f.name, text };
+  }
+  $('attach').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', async () => {
+    const f = fileInput.files && fileInput.files[0];
+    fileInput.value = '';
+    if (!f) return;
+    try { setAttachment(await readAttachment(f)); input.focus(); } catch (err) { setAttachment(null, err.message); }
   });
 
   // ---------- voice (Stage 6) ----------

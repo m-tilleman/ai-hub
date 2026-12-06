@@ -151,6 +151,26 @@ header .icon-btn:hover, header .icon-btn[aria-expanded="true"] { background: var
 .icon-btn.send { background: var(--accent); color: var(--accent-text); width: 34px; height: 34px; margin: 1px; opacity: .35; }
 .icon-btn.send svg { width: 20px; height: 20px; stroke-width: 2.4; }
 form#chat.has-text .icon-btn.send { opacity: 1; }
+/* While the hub is thinking, Send becomes Stop. */
+.icon-btn.send .i-stop { display: none; }
+form#chat.busy .icon-btn.send { opacity: 1; }
+form#chat.busy .icon-btn.send .i-send { display: none; }
+form#chat.busy .icon-btn.send .i-stop { display: block; fill: currentColor; stroke: none; }
+.icon-btn.attach, .icon-btn.bullet { color: var(--muted); width: 34px; }
+.composer { padding-left: 2px; }
+.icon-btn.bullet circle { fill: currentColor; stroke: none; }
+form#chat { flex-wrap: wrap; }
+.attach-chip { flex-basis: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; font-size: 14px; color: var(--muted); min-width: 0; }
+.attach-chip[hidden] { display: none; }
+.attach-chip img { width: 40px; height: 40px; object-fit: cover; border-radius: 8px; }
+.attach-chip .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.attach-chip.error .name { color: var(--error); white-space: normal; }
+.attach-chip button { width: 28px; height: 28px; }
+/* Lists and attachments inside messages */
+.msg ul, .msg ol { margin: 2px 0; padding-left: 1.3em; white-space: normal; }
+.msg li { white-space: pre-wrap; margin: 1px 0; }
+.msg img.attached { display: block; max-width: 220px; max-height: 220px; border-radius: 12px; margin: 2px 0 4px; }
+.msg .file-tag { display: inline-block; font-size: 13px; padding: 2px 8px; border-radius: 8px; background: color-mix(in srgb, currentColor 12%, transparent); }
 form#chat > #stopSpeaking { width: 44px; height: 44px; background: var(--panel); border: 1px solid var(--line); color: var(--accent); }
 form#chat > #stopSpeaking[hidden] { display: none; }
 
@@ -476,3 +496,5 @@ details.setup code { font-size: 13px; padding: 1px 5px; border-radius: 5px; back
 .setup-list li { border-bottom: 0; }
 .swatch.k-routine { background: #3d7fa6; }
 .swatch.k-habit { background: #5aa0c8; }
+.msg img.attached ~ .file-tag { display: none; }
+.msg .file-tag { margin-top: 2px; }
