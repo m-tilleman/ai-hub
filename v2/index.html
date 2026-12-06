@@ -162,12 +162,12 @@
   .chip svg { width: 16px; height: 16px; color: var(--accent); }
   .chip:hover { border-color: var(--line2); } .chip:active { transform: scale(.96); }
   .chip[aria-disabled="true"] { opacity: .5; }
-  form { background: var(--panel); border: 1px solid var(--line); border-radius: 24px; box-shadow: var(--shadow); padding: 12px 12px 8px 16px; transition: border-color .15s; }
+  form { display: flex; align-items: flex-end; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 26px; box-shadow: var(--shadow); padding: 6px 6px 6px 18px; transition: border-color .15s; }
   form:focus-within { border-color: var(--line2); }
-  textarea { display: block; width: 100%; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; line-height: 1.5; max-height: 38vh; min-height: 27px; padding: 0; }
+  textarea { display: block; flex: 1; min-width: 0; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; line-height: 24px; max-height: 38vh; min-height: 40px; padding: 8px 0; }
   textarea:focus-visible { outline: none; }
   textarea::placeholder { color: var(--faint); }
-  .bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .bar { flex: none; display: flex; align-items: center; }
   .bar-r { display: flex; align-items: center; gap: 6px; margin-left: auto; }
   .mic { width: 40px; height: 40px; border-radius: 50%; color: var(--dim); display: inline-flex; align-items: center; justify-content: center; transition: background .15s, color .15s; }
   .mic:hover { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
@@ -214,7 +214,6 @@
     #inner { padding: 10px 16px 24px; gap: 22px; }
     .msg.ai { font-size: 17px; line-height: 1.62; }
     .composer { padding-left: calc(10px + env(safe-area-inset-left)); padding-right: calc(10px + env(safe-area-inset-right)); }
-    form { border-radius: 26px; }
     #toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
   }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
