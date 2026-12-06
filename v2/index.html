@@ -8,9 +8,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Hub">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#262624" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#1f1f1e" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -28,17 +28,17 @@
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg:#262624; --bg2:#2c2b29; --side:#1f1e1d; --panel:#30302e; --line:#3a3936; --line2:#4b4a45;
+      --bg:#1f1f1e; --bg2:#262625; --side:#191918; --panel:#2a2a28; --line:#343331; --line2:#46453f;
       --text:#faf9f5; --dim:#aeaca1; --faint:#7f7d73; --accent:#d97757; --accent2:#e48a6b; --accent-ink:#1d1210;
-      --user:#3b3a36; --ok:#7bb487; --warn:#d6a84e; --danger:#ef7a6b; --code:#1c1b1a;
+      --user:#343330; --ok:#7bb487; --warn:#d6a84e; --danger:#ef7a6b; --code:#151514;
       --shadow:0 1px 2px rgba(0,0,0,.35),0 14px 36px rgba(0,0,0,.45);
       color-scheme: dark;
     }
   }
   :root[data-theme="dark"] {
-    --bg:#262624; --bg2:#2c2b29; --side:#1f1e1d; --panel:#30302e; --line:#3a3936; --line2:#4b4a45;
+    --bg:#1f1f1e; --bg2:#262625; --side:#191918; --panel:#2a2a28; --line:#343331; --line2:#46453f;
     --text:#faf9f5; --dim:#aeaca1; --faint:#7f7d73; --accent:#d97757; --accent2:#e48a6b; --accent-ink:#1d1210;
-    --user:#3b3a36; --ok:#7bb487; --warn:#d6a84e; --danger:#ef7a6b; --code:#1c1b1a;
+    --user:#343330; --ok:#7bb487; --warn:#d6a84e; --danger:#ef7a6b; --code:#151514;
     --shadow:0 1px 2px rgba(0,0,0,.35),0 14px 36px rgba(0,0,0,.45);
     color-scheme: dark;
   }
@@ -202,6 +202,9 @@
   .btn { height: 42px; padding: 0 18px; border-radius: 11px; border: 1px solid var(--line); background: var(--panel); font-weight: 500; } .btn:hover { border-color: var(--line2); }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); } .btn.primary:hover { background: var(--accent2); }
   .dlg .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+  .testmsg { margin-top: 16px; padding: 10px 13px; border-radius: 11px; font-size: 13.5px; line-height: 1.45; background: var(--bg2); border: 1px solid var(--line); color: var(--dim); }
+  .testmsg.bad { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
+  .testmsg.good { color: var(--ok); }
   .fsnote { font-size: 13px; color: var(--dim); line-height: 1.45; }
 
   /* ---------- small screens ---------- */
@@ -277,6 +280,7 @@
     <h3>Display</h3>
     <div class="opt"><div>Theme</div><select id="theme" style="width:auto;min-width:130px"><option value="">Match device</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
     <div class="opt" id="fsRow"><div>Full screen<small class="fsnote" id="fsNote"></small></div><button class="btn" id="fsEnter" type="button" hidden>Enter</button></div>
+    <div class="testmsg" id="testMsg" role="status" aria-live="polite" hidden></div>
     <div class="actions"><button class="btn" id="cancel" type="button">Close</button><button class="btn primary" id="save" type="button">Save and test</button></div>
   </div>
 </dialog>
@@ -485,8 +489,8 @@
   }
   async function ping() {
     const { url, token } = cfg(); if (!url || !token) { setOnline(null, 'Not set up'); return false; }
-    try { await api('/health'); setOnline(true); return true; }
-    catch (e) { setOnline(false, e.status === 401 ? 'Wrong token' : 'Offline'); return false; }
+    try { await api('/health', { signal: AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined }); setOnline(true); return true; }
+    catch (e) { setOnline(false, e.status === 401 ? 'Wrong token' : 'Offline'); ping.err = e; return false; }
   }
   async function loadList() {
     try { const r = await api('/conversations'); S.convs = r.conversations || []; cacheConvs(); setOnline(true); }
@@ -737,7 +741,7 @@
   applyTheme();
   function openSettings() {
     $('url').value = ls.get('hub.url') || ''; $('token').value = ls.get('hub.token') || ''; $('autoRead').checked = S.autoRead; $('theme').value = ls.get('hub.theme') || '';
-    fsRefresh(); dlg.showModal();
+    fsRefresh(); $('testMsg').hidden = true; dlg.showModal();
   }
   $('settingsBtn').onclick = () => { closeDrawer(); openSettings(); };
   $('cancel').onclick = () => dlg.close();
@@ -745,9 +749,19 @@
   $('autoRead').onchange = (e) => { S.autoRead = e.target.checked; ls.set('hub.autoread', S.autoRead ? '1' : '0'); if (S.autoRead) unlockSpeech(); };
   $('theme').onchange = (e) => { ls.set('hub.theme', e.target.value || null); applyTheme(); };
   $('save').onclick = async () => {
-    ls.set('hub.url', $('url').value.trim()); ls.set('hub.token', $('token').value.trim());
-    if (await ping()) { dlg.close(); toast('Connected'); await loadList(); if (!inner.querySelector('.msg')) restoreLast(); }
-    else toast($('sbStatus').textContent === 'Wrong token' ? 'That token wasn’t accepted.' : 'Couldn’t reach the bridge. Check the address and that Tailscale is on.', 4200);
+    const msg = $('testMsg'), btn = $('save');
+    const say = (t, cls) => { msg.hidden = false; msg.className = 'testmsg ' + (cls || ''); msg.textContent = t; };
+    let u = $('url').value.trim().replace(/\/+$/, ''); const t = $('token').value.trim();
+    if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
+    $('url').value = u;
+    if (!u || !t) { say('Enter both the bridge address and the token.', 'bad'); return; }
+    ls.set('hub.url', u); ls.set('hub.token', t);
+    btn.disabled = true; btn.textContent = 'Testing…'; say('Contacting your Mac…');
+    const ok = await ping();
+    btn.disabled = false; btn.textContent = 'Save and test';
+    if (ok) { say('Connected.', 'good'); await loadList(); if (!inner.querySelector('.msg')) restoreLast(); setTimeout(() => { if (dlg.open) dlg.close(); }, 700); }
+    else if ($('sbStatus').textContent === 'Wrong token') say('The bridge answered, but it didn’t accept that token. Copy it again from the Mac.', 'bad');
+    else say('Couldn’t reach the bridge. Check that Tailscale is on for this phone, and that the address is exactly right. (' + ((ping.err && ping.err.name) || 'no response') + ')', 'bad');
   };
 
   // ---------- keep the layout glued to the visible area (iPhone keyboard) ----------
