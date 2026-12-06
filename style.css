@@ -498,3 +498,5 @@ details.setup code { font-size: 13px; padding: 1px 5px; border-radius: 5px; back
 .swatch.k-habit { background: #5aa0c8; }
 .msg img.attached ~ .file-tag { display: none; }
 .msg .file-tag { margin-top: 2px; }
+.approval .job-result { margin-top: 0.4rem; padding-top: 0.4rem; border-top: 1px solid var(--line); }
+.approval .job-status { margin-top: 0.4rem; }

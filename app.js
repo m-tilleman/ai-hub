@@ -168,6 +168,7 @@
       micBtn.hidden = !voiceOn;
       $('playBriefing').hidden = !voiceOn;
       showWaitingApprovals();
+      showRecentJobs();
     } catch (err) {
       setStatus(err instanceof TypeError ? 'hub unreachable (is Tailscale on?)' : err.message, 'bad');
     }
@@ -387,11 +388,13 @@
     const expires = new Date(a.expiresAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
     const decide = async (decision) => {
       for (const b of box.querySelectorAll('button')) b.disabled = true;
+      box.querySelector('strong').textContent = decision === 'approve' ? 'Approved' : 'Declined';
       result.textContent = decision === 'approve' ? 'Working…' : '';
       try {
         const r = await call(`/approvals/${a.id}`, { method: 'POST', body: JSON.stringify({ decision }) });
         result.textContent = r.message;
         box.classList.add(r.status === 'done' ? 'done' : r.status === 'failed' ? 'failed' : 'declined');
+        if (r.status === 'done' && String(a.tool).startsWith('code_')) watchJob(a.id, box);
       } catch (err) {
         result.textContent = unreachable(err);
         box.classList.add('failed');
@@ -464,6 +467,55 @@
         log.append(el('div', { className: 'msg hub' }, p.source === 'weekly' ? 'I noticed something this week:' : 'Still waiting for your answer:', characterCard(p)));
       }
       log.scrollTop = log.scrollHeight;
+    } catch { /* not important enough to show an error */ }
+  }
+
+  // ---------- Claude Code jobs ----------
+
+  const watching = new Set();
+  /** Follow a Claude Code job on its card: a timer while it works, then its summary. */
+  function watchJob(id, box) {
+    if (watching.has(id)) return;
+    watching.add(id);
+    box.dataset.job = id;
+    const line = el('p', { className: 'job-status meta' }, 'Claude Code is working…');
+    box.append(line);
+    const tick = async () => {
+      let job;
+      try { job = await call(`/code/jobs/${id}`); } catch { setTimeout(tick, 10000); return; }
+      const mins = Math.max(0, Math.round((Date.now() - Date.parse(job.startedAt)) / 60000));
+      if (job.status === 'running') {
+        line.textContent = `Claude Code is working… ${mins < 1 ? 'just started' : `${mins} min so far`}`;
+        setTimeout(tick, 5000);
+        return;
+      }
+      watching.delete(id);
+      showJobResult(job, box, line);
+    };
+    tick();
+  }
+  function showJobResult(job, box, line) {
+    box.classList.remove('done');
+    box.classList.add(job.status === 'done' ? 'done' : 'failed');
+    const out = el('div', { className: 'job-result' }, richText(job.status === 'done' ? job.result : job.error || 'It didn’t finish.'));
+    const facts = [];
+    if (job.branch) facts.push(`branch ${job.branch} (not live until you merge it)`);
+    if (job.changed && job.changed.length) facts.push(`changed: ${job.changed.join(', ')}`);
+    if (job.refused) facts.push(`${job.refused} ${job.refused === 1 ? 'step was' : 'steps were'} blocked by its limits`);
+    line.textContent = `Claude Code ${job.status === 'done' ? 'finished' : 'stopped'}${facts.length ? ' · ' + facts.join(' · ') : ''}`;
+    box.append(out);
+    log.scrollTop = log.scrollHeight;
+  }
+  /** After a reload, show recent Claude Code jobs that aren't on the page. */
+  async function showRecentJobs() {
+    try {
+      const r = await call('/code/jobs');
+      for (const job of r.jobs) {
+        if (log.querySelector(`[data-job="${job.id}"]`)) continue;
+        const box = el('div', { className: 'approval done', 'data-job': job.id }, el('strong', {}, job.mode === 'ask' ? 'Asked Claude Code' : 'Claude Code build'), el('p', {}, `“${job.task}”`));
+        log.append(el('div', { className: 'msg hub' }, box));
+        if (job.status === 'running') { box.dataset.job = ''; watchJob(job.id, box); } else showJobResult(job, box, (() => { const l = el('p', { className: 'job-status meta' }); box.append(l); return l; })());
+      }
     } catch { /* not important enough to show an error */ }
   }
 
