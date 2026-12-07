@@ -54,7 +54,7 @@
   .app { position: fixed; inset: 0; height: 100vh; height: var(--vh, 100dvh); display: flex; overflow: hidden; }
 
   /* ---------- sidebar ---------- */
-  #sidebar { width: 288px; flex: none; display: flex; flex-direction: column; background: var(--side); border-right: 1px solid var(--line);
+  #sidebar { width: 288px; flex: none; display: flex; flex-direction: column; background: var(--side);
     padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left);
     transition: margin-left .26s cubic-bezier(.2,.8,.2,1), transform .26s cubic-bezier(.2,.8,.2,1); z-index: 30; }
   .app[data-sb="closed"] #sidebar { margin-left: -288px; }
@@ -66,12 +66,6 @@
   .new-btn:hover { border-color: var(--line2); }
   .new-btn:active { transform: scale(.985); }
   .new-btn svg { color: var(--accent); }
-  .search { position: relative; margin: 4px 12px 4px; }
-  .search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--faint); }
-  .search input { width: 100%; height: 38px; padding: 0 12px 0 34px; border-radius: 10px; border: 1px solid transparent; background: color-mix(in srgb, var(--text) 5%, transparent);
-    color: var(--text); font: inherit; font-size: 16px; outline: none; }
-  .search input:focus { border-color: var(--line2); background: var(--panel); }
-  .search input::placeholder { color: var(--faint); }
   #list { flex: 1; overflow-y: auto; padding: 2px 0 10px; -webkit-overflow-scrolling: touch; }
   .grp { padding: 14px 18px 6px; font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
   .row { display: flex; align-items: center; gap: 4px; margin: 1px 8px; padding: 8px 6px 8px 10px; min-height: 54px; border-radius: 11px; cursor: pointer; position: relative; transition: background .12s; }
@@ -92,7 +86,7 @@
   .r-del.armed { opacity: 1; background: var(--danger); color: #fff; padding: 0 10px; }
   @media (hover: none) { .r-del { opacity: .55; } }
   .list-empty { padding: 28px 22px; text-align: center; color: var(--faint); font-size: 13.5px; }
-  .sb-foot { display: flex; align-items: center; gap: 10px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+  .sb-foot { display: flex; align-items: center; gap: 10px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
   .conn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--dim); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
   .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
@@ -226,7 +220,6 @@
       <div class="brand"><svg id="brandMark" viewBox="0 0 32 32" aria-hidden="true"></svg>Hub</div>
     </div>
     <button class="new-btn" id="newChat" type="button"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
-    <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><input id="search" type="search" placeholder="Search conversations" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search conversations"></div>
     <nav id="list"></nav>
     <div class="sb-foot">
       <div class="conn"><span class="dot" id="sbDot"></span><span id="sbStatus">Not connected</span></div>
@@ -433,9 +426,8 @@
     return { cls: 's-none', icon: I.none, label: 'Not synced', tip: 'Not synced yet. Use Sync or Wrap to save it.' };
   }
   function renderConvs() {
-    const q = $('search').value.trim().toLowerCase();
-    const items = S.convs.filter((c) => !q || c.title.toLowerCase().includes(q));
-    if (!items.length) { listEl.innerHTML = '<div class="list-empty">' + (q ? 'No matches.' : (cfg().token ? 'No conversations yet.<br>Start one and it will appear here.' : 'Connect to your hub in Settings.')) + '</div>'; return; }
+    const items = S.convs;
+    if (!items.length) { listEl.innerHTML = '<div class="list-empty">' + (cfg().token ? 'No conversations yet.<br>Start one and it will appear here.' : 'Connect to your hub in Settings.') + '</div>'; return; }
     let html = '', last = '';
     for (const c of items) {
       const g = groupOf(c.updated); if (g !== last) { html += '<div class="grp">' + g + '</div>'; last = g; }
@@ -449,7 +441,6 @@
   function cacheConvs() { ls.set('hub.cache', JSON.stringify(S.convs.slice(0, 80))); }
   function upsert(c) { const i = S.convs.findIndex((x) => x.id === c.id); if (i >= 0) S.convs[i] = c; else S.convs.push(c); S.convs.sort((a, b) => b.updated - a.updated); cacheConvs(); renderConvs(); }
   try { S.convs = JSON.parse(ls.get('hub.cache') || '[]'); } catch { S.convs = []; }
-  $('search').addEventListener('input', renderConvs);
   listEl.addEventListener('click', (e) => {
     const row = e.target.closest('.row'); if (!row) return; const id = row.dataset.id;
     const del = e.target.closest('[data-del]');
@@ -641,7 +632,7 @@
     input.focus(); input.setSelectionRange(a, b);
     if (!document.execCommand || !document.execCommand('insertText', false, text)) { input.setRangeText(text, a, b, 'end'); input.dispatchEvent(new Event('input', { bubbles: true })); }
   }
-  // Return always makes a new line. Inside a list it continues the list; "-" alone starts one; an empty bullet ends it.
+  // Plain Return makes a new line. Inside a list it continues the list; "-" alone starts one; an empty bullet ends it.
   function handleList(e) {
     const s = input.selectionStart; if (s !== input.selectionEnd) return false;
     const v = input.value, a = v.lastIndexOf('\n', s - 1) + 1, nl = v.indexOf('\n', s), b = nl < 0 ? v.length : nl;
@@ -656,8 +647,8 @@
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && S.busy) { e.preventDefault(); stop(); return; }
     if (e.key !== 'Enter' || e.isComposing) return;
-    if ((e.metaKey || e.ctrlKey) && finePointer) { e.preventDefault(); submit(); return; } // Cmd/Ctrl+Return sends on a keyboard
-    handleList(e); // otherwise the browser inserts the line break itself
+    if (e.shiftKey || e.metaKey || e.ctrlKey) { e.preventDefault(); submit(); return; } // Shift+Return (or Cmd/Ctrl+Return) sends
+    handleList(e); // plain Return makes a new line, and continues a list
   });
 
   // ---------- quick actions with tooltips ----------
