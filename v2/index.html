@@ -606,6 +606,7 @@
     S.cur = null; ls.set('hub.session', null); setTitle('New chat'); showEmpty(); renderConvs(); closeDrawer(); stick = true;
     if (!silent && finePointer) input.focus();
   }
+  $('newChat').addEventListener('click', () => newChat());
   async function openConv(id) {
     await stopIfBusy(); stopSpeak(); closeDrawer();
     if (id === S.cur && inner.querySelector('.msg')) return;
