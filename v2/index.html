@@ -224,6 +224,7 @@
       <div class="brand"><svg id="brandMark" viewBox="0 0 32 32" aria-hidden="true"></svg>Hub</div>
     </div>
     <button class="new-btn" id="newChat" type="button"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
+    <button class="new-btn" id="mapBtn" type="button" style="margin-top:0"><svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="M8 7.6l8 -1M7.2 8.8l3.6 7.4M16.8 8l-3.6 8.2"/></svg>Map</button>
     <nav id="list"></nav>
     <div class="sb-foot">
       <div class="conn"><span class="dot" id="sbDot"></span><span id="sbStatus">Not connected</span></div>
@@ -275,7 +276,7 @@
     <div class="opt"><div>Theme</div><select id="theme" style="width:auto;min-width:130px"><option value="">Match device</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
     <div class="opt" id="fsRow"><div>Full screen<small class="fsnote" id="fsNote"></small></div><button class="btn" id="fsEnter" type="button" hidden>Enter</button></div>
     <div class="testmsg" id="testMsg" role="status" aria-live="polite" hidden></div>
-    <div class="actions"><button class="btn" id="cancel" type="button">Close</button><button class="btn primary" id="save" type="button">Save and test</button></div>
+    <div class="actions"><button class="btn" id="cancel" type="button">Close</button><button class="btn primary" id="save" type="button">Save</button></div>
   </div>
 </dialog>
 
@@ -490,6 +491,22 @@
     if (wasCur) newChat(true);
     try { await api('/conversations/' + id, { method: 'DELETE' }); toast('Conversation deleted'); }
     catch (e) { toast(friendly(e)); loadList(); }
+  }
+
+
+  // ---------- map ----------
+  $('mapBtn').addEventListener('click', () => {
+    if (!window.HubMap) {
+      const sc = document.createElement('script'); sc.src = 'map.js?v=1';
+      sc.onload = openMap; sc.onerror = () => toast('Couldn’t load the map.'); document.head.appendChild(sc);
+    } else openMap();
+  });
+  function openMap() {
+    if (matchMedia('(max-width: 820px)').matches) setSidebar(false);
+    HubMap.open({
+      fetchGraph: () => api('/graph'),
+      onAsk: (t) => { input.value = t; autosize(); syncSendEnabled(); input.focus(); },
+    });
   }
 
   // ---------- api ----------
@@ -782,9 +799,9 @@
     $('url').value = u;
     if (!u || !t) { say('Enter both the bridge address and the token.', 'bad'); return; }
     ls.set('hub.url', u); ls.set('hub.token', t);
-    btn.disabled = true; btn.textContent = 'Testing…'; say('Contacting your Mac…');
+    btn.disabled = true; btn.textContent = 'Saving…'; say('Contacting your Mac…');
     const ok = await ping();
-    btn.disabled = false; btn.textContent = 'Save and test';
+    btn.disabled = false; btn.textContent = 'Save';
     if (ok) { say('Connected.', 'good'); await loadList(); if (!inner.querySelector('.msg')) restoreLast(); setTimeout(() => { if (dlg.open) dlg.close(); }, 700); }
     else if ($('sbStatus').textContent === 'Wrong token') say('The bridge answered, but it didn’t accept that token. Copy it again from the Mac.', 'bad');
     else say('Couldn’t reach the bridge. Check that Tailscale is on for this phone, and that the address is exactly right. (' + ((ping.err && ping.err.name) || 'no response') + ')', 'bad');
