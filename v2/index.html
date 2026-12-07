@@ -80,11 +80,15 @@
   .s-wrapped, .s-synced { color: var(--ok); }
   .s-stale { color: var(--warn); }
   .s-none { color: var(--faint); }
-  .r-del { opacity: 0; flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 34px; border-radius: 9px; color: var(--faint); font-size: 12.5px; font-weight: 600; transition: opacity .12s, background .12s, color .12s; }
-  .row:hover .r-del, .row:focus-within .r-del { opacity: 1; }
+  .r-del, .r-edit { opacity: 0; flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 34px; border-radius: 9px; color: var(--faint); font-size: 12.5px; font-weight: 600; transition: opacity .12s, background .12s, color .12s; }
+  .row:hover .r-del, .row:focus-within .r-del, .row:hover .r-edit, .row:focus-within .r-edit { opacity: 1; }
+  .r-edit svg { width: 16px; height: 16px; } .r-edit:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+  .rename { width: 100%; font: inherit; font-weight: 500; font-size: 14.5px; line-height: 1.3; color: var(--text); background: var(--bg); border: 1px solid var(--accent); border-radius: 7px; padding: 1px 6px; outline: none; }
+  #title.editable { cursor: text; border-radius: 8px; transition: background .12s; } #title.editable:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+  #title .rename { text-align: center; font-size: 15px; font-weight: 600; max-width: 460px; }
   .r-del:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
   .r-del.armed { opacity: 1; background: var(--danger); color: #fff; padding: 0 10px; }
-  @media (hover: none) { .r-del { opacity: .55; } }
+  @media (hover: none) { .r-del, .r-edit { opacity: .55; } }
   .list-empty { padding: 28px 22px; text-align: center; color: var(--faint); font-size: 13.5px; }
   .sb-foot { display: flex; align-items: center; gap: 10px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
   .conn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--dim); }
@@ -291,6 +295,7 @@
     check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
     speaker: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>',
     speakerOff: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>',
+    pencil: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3zM14 7l3 3"/></svg>',
     trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
     send: '<svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
     stop: '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.2" fill="currentColor" stroke="none"/></svg>',
@@ -434,7 +439,7 @@
       const s = syncInfo(c);
       html += '<div class="row' + (c.id === S.cur ? ' active' : '') + '" data-id="' + c.id + '" role="button" tabindex="0">' +
         '<div class="r-main"><div class="r-title">' + esc(c.title) + '</div><div class="r-meta"><span>' + rel(c.updated) + '</span><span class="sync ' + s.cls + '" title="' + esc(s.tip) + '">' + s.icon + s.label + '</span></div></div>' +
-        '<button class="r-del" type="button" data-del aria-label="Delete conversation">' + I.trash + '</button></div>';
+        '<button class="r-edit" type="button" data-edit aria-label="Rename conversation">' + I.pencil + '</button><button class="r-del" type="button" data-del aria-label="Delete conversation">' + I.trash + '</button></div>';
     }
     listEl.innerHTML = html;
   }
@@ -443,11 +448,36 @@
   try { S.convs = JSON.parse(ls.get('hub.cache') || '[]'); } catch { S.convs = []; }
   listEl.addEventListener('click', (e) => {
     const row = e.target.closest('.row'); if (!row) return; const id = row.dataset.id;
+    if (e.target.closest('.rename')) return;
+    const edit = e.target.closest('[data-edit]');
+    if (edit) { e.stopPropagation(); return beginRename(row.querySelector('.r-title'), id); }
     const del = e.target.closest('[data-del]');
     if (del) { e.stopPropagation(); return armDelete(del, id); }
     openConv(id);
   });
+  listEl.addEventListener('dblclick', (e) => { const t = e.target.closest('.r-title'); if (t) beginRename(t, t.closest('.row').dataset.id); });
   listEl.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('row')) { e.preventDefault(); openConv(e.target.dataset.id); } });
+  function beginRename(el, id) {
+    const c = S.convs.find((x) => x.id === id); if (!c || !el || el.querySelector('.rename')) return;
+    const input = document.createElement('input'); input.className = 'rename'; input.value = c.title; input.maxLength = 80; input.setAttribute('aria-label', 'Conversation title');
+    input.autocomplete = 'off'; input.spellcheck = false;
+    el.replaceChildren(input); input.focus(); input.select();
+    let done = false;
+    const finish = async (save) => {
+      if (done) return; done = true;
+      const v = input.value.trim();
+      if (save && v && v !== c.title) {
+        try { const r = await api('/conversations/' + id, { method: 'PATCH', body: JSON.stringify({ title: v }) }); upsert(r); }
+        catch (e) { toast(e.status === 409 ? 'Wait for the reply to finish, then rename.' : friendly(e)); }
+      }
+      const cur = S.convs.find((x) => x.id === id);
+      renderConvs(); if (S.cur === id) setTitle(cur ? cur.title : c.title);
+    };
+    input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false); } });
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('click', (e) => e.stopPropagation());
+  }
+  $('title').addEventListener('click', () => { if (S.cur && !S.busy) beginRename($('title'), S.cur); });
   function armDelete(btn, id) {
     if (btn.classList.contains('armed')) { clearTimeout(btn._t); return deleteConv(id); }
     document.querySelectorAll('.r-del.armed').forEach((b) => { b.classList.remove('armed'); b.innerHTML = I.trash; });
@@ -499,7 +529,7 @@
   thread.addEventListener('scroll', () => { stick = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90; }, { passive: true });
   const scrollDown = (force) => { if (force || stick) thread.scrollTop = thread.scrollHeight; };
   const greeting = () => { const h = new Date().getHours(); return h < 5 ? 'Still up?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
-  function setTitle(t) { $('title').textContent = t || 'New chat'; document.title = t && t !== 'New chat' ? t + ' · Hub' : 'Hub'; }
+  function setTitle(t) { $('title').textContent = t || 'New chat'; $('title').classList.toggle('editable', !!S.cur); $('title').title = S.cur ? 'Click to rename' : ''; document.title = t && t !== 'New chat' ? t + ' · Hub' : 'Hub'; }
   function showEmpty() {
     inner.innerHTML = '';
     if (isIOS && !standalone && ls.get('hub.a2hs') !== '1') {
